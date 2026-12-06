@@ -11,6 +11,7 @@ _os.environ["XDG_CONFIG_HOME"] = _os.path.join(_ISO, "config")
 _os.environ["XDG_CACHE_HOME"] = _os.path.join(_ISO, "cache")
 _os.environ["XDG_DATA_HOME"] = _os.path.join(_ISO, "data")
 
+import json
 import os
 import random
 import shutil
@@ -330,43 +331,75 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class PipeWireCaptureStallTest(unittest.TestCase):
-    """A pw-record that never links must be restarted, with back-off."""
+class PipeWireCaptureLinkTest(unittest.TestCase):
+    """pw-record can stay alive but unlinked; the capture must notice."""
 
-    def _fake_capture(self, script, age=6):
+    def _dump(self, linked):
+        dump = [{"id": 7, "type": "PipeWire:Interface:Node",
+                 "info": {"props": {"node.name": "zebamp-vis-1"}}},
+                {"id": 8, "type": "PipeWire:Interface:Node",
+                 "info": {"props": {"node.name": "mpd.MPD-pipe"}}}]
+        if linked:
+            dump.append({"id": 9, "type": "PipeWire:Interface:Link",
+                         "info": {"output-node-id": 8, "input-node-id": 7}})
+        return json.dumps(dump)
+
+    def test_is_linked_reads_pw_dump(self):
+        from unittest import mock
+        from zebamp import vis
+        for linked in (True, False):
+            out = mock.Mock(stdout=self._dump(linked))
+            with mock.patch("subprocess.run", return_value=out):
+                self.assertIs(vis.is_linked("zebamp-vis-1"), linked)
+        with mock.patch("subprocess.run", side_effect=OSError):
+            self.assertIsNone(vis.is_linked("zebamp-vis-1"))
+
+    def test_target_waits_for_negotiated_format(self):
+        from unittest import mock
+        from zebamp.vis import PipeWireCapture
+        node = {"id": 8, "type": "PipeWire:Interface:Node",
+                "info": {"props": {"node.name": "mpd.MPD-pipe", "object.serial": 625,
+                                   "media.class": "Stream/Output/Audio"},
+                         "params": {}}}
+        for params, want in (({}, ""), ({"Format": [{"format": "S16LE"}]}, "625")):
+            node["info"]["params"] = params
+            with mock.patch("subprocess.run", return_value=mock.Mock(stdout=json.dumps([node]))):
+                self.assertEqual(PipeWireCapture._target(), want)
+        with mock.patch("subprocess.run", return_value=mock.Mock(stdout="[]")):
+            self.assertIsNone(PipeWireCapture._target())
+
+    def _capture(self):
         from zebamp.vis import PipeWireCapture
         cap = PipeWireCapture()
-        cap.proc = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE)
+        cap.proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"],
+                                    stdout=subprocess.PIPE)
         cap.fd = cap.proc.stdout.fileno()
-        os.set_blocking(cap.fd, False)
-        cap._started_at = time.monotonic() - age   # age > 5 s: past the grace period
+        cap._link_state = "checking"
         return cap
 
-    def test_silent_process_is_restarted(self):
-        cap = self._fake_capture("import time; time.sleep(30)")
+    def test_unlinked_capture_is_restarted_with_backoff(self):
+        cap = self._capture()
         proc = cap.proc
-        self.assertFalse(cap.poll())
-        self.assertIsNone(cap.proc)                  # closed → will retry
+        cap._link_checked(proc, False)
+        self.assertIsNone(cap.proc)                  # closed → open() retries
         self.assertIsNotNone(proc.poll())            # and the process is gone
-        self.assertEqual(cap._stall_backoff, 10.0)   # next wait is longer
+        self.assertGreater(cap._retry_at, time.monotonic())
+        self.assertEqual(cap._backoff, 2.0)          # next wait is longer
 
-    def test_few_bytes_are_not_audio(self):
-        # an unlinked pw-record writes ~24 bytes and then nothing
-        cap = self._fake_capture("import sys,time; sys.stdout.buffer.write(b'\\1'*24);"
-                                 "sys.stdout.flush(); time.sleep(30)")
-        time.sleep(0.3)
-        cap.poll()
-        self.assertIsNone(cap.proc)
-
-    def test_working_process_is_kept(self):
-        cap = self._fake_capture("import sys,time; sys.stdout.buffer.write(b'\\0'*44100);"
-                                 "sys.stdout.flush(); time.sleep(30)", age=0)
-        deadline = time.monotonic() + 5
-        while not cap.poll() and time.monotonic() < deadline:
-            time.sleep(0.05)
-        self.assertTrue(cap.got_data)
+    def test_linked_capture_is_kept(self):
+        cap = self._capture()
+        cap._backoff = 8.0
+        cap._link_checked(cap.proc, True)
         self.assertIsNotNone(cap.proc)
-        cap._started_at -= 100
-        cap.poll()                                   # no new bytes, but it did work
-        self.assertIsNotNone(cap.proc)
+        self.assertEqual(cap._link_state, "ok")
+        self.assertEqual(cap._backoff, 1.0)
         cap.close()
+
+    def test_stale_verdict_is_ignored(self):
+        cap = self._capture()
+        old = cap.proc
+        cap.close()
+        cap2 = self._capture()
+        cap2._link_checked(old, False)              # verdict for another process
+        self.assertIsNotNone(cap2.proc)
+        cap2.close()

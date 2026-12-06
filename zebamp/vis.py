@@ -73,7 +73,6 @@ class FifoReader:
         self.buf = np.zeros(keep, dtype=np.float32)
         self._partial = b""
         self.got_data = False
-        self.bytes_in = 0        # raw bytes ever read (PipeWireCapture's watchdog)
         # MPD writes the fifo in bursts (~1000 frames every ~23 ms).  Keep a
         # history ring and read it with a cursor that advances in real time, so
         # every frame shows fresh audio whatever the frame rate.
@@ -127,7 +126,6 @@ class FifoReader:
                     break
                 chunks.append(d)
                 total += len(d)
-                self.bytes_in += len(d)
                 if total > 1 << 20:
                     break
         except BlockingIOError:
@@ -242,6 +240,26 @@ def fifo_other_readers(path: str) -> list[str]:
     return out
 
 
+LINK_CHECK_DELAY = 3.0     # s after starting pw-record
+
+
+def is_linked(node_name: str) -> bool | None:
+    """True if the PipeWire node called node_name has an input link,
+    False if not (or the node is missing), None if pw-dump failed."""
+    import json
+    import subprocess
+    try:
+        dump = json.loads(subprocess.run(["pw-dump"], capture_output=True, text=True,
+                                         timeout=3).stdout or "[]")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    ids = {o.get("id") for o in dump
+           if o.get("type") == "PipeWire:Interface:Node"
+           and ((o.get("info") or {}).get("props") or {}).get("node.name") == node_name}
+    return any(o.get("type") == "PipeWire:Interface:Link"
+               and (o.get("info") or {}).get("input-node-id") in ids for o in dump)
+
+
 class PipeWireCapture(FifoReader):
     """Reads MPD's PipeWire stream with pw-record (no fifo needed).
 
@@ -253,11 +271,15 @@ class PipeWireCapture(FifoReader):
         super().__init__("pipewire:mpd", "44100:16:2", keep)
         self.proc = None
         self._retry_at = 0.0
-        # pw-record can come up unlinked (e.g. while the EQ moves MPD's stream
-        # at startup): the process stays alive but never delivers a byte.
+        # pw-record can come up unlinked when it connects in the instant MPD
+        # creates its stream (start, play after stop, rate change): PipeWire
+        # logs "port_set_param ... Invalid argument" and the process stays
+        # alive writing silence.  A few seconds after each start, ask PipeWire
+        # whether our node really has a link, and start over if it does not.
+        self.node_name = f"zebamp-vis-{os.getpid()}"
         self._started_at = 0.0
-        self._bytes_at_start = 0
-        self._stall_backoff = 5.0
+        self._link_state = "ok"        # "pending" → checking → "ok"
+        self._backoff = 1.0
 
     @staticmethod
     def available() -> bool:
@@ -277,6 +299,10 @@ class PipeWireCapture(FifoReader):
         o = find_mpd_stream(dump)
         if o is None:
             return None
+        if not ((o.get("info") or {}).get("params") or {}).get("Format"):
+            # Just created (play, rate change): linking before MPD's format is
+            # negotiated fails ("port_set_param ... Invalid argument").
+            return ""
         p = _props(o)
         return str(p.get("object.serial") or o.get("id"))
 
@@ -295,9 +321,10 @@ class PipeWireCapture(FifoReader):
 
                 def found(t):
                     self._looking = False
-                    self._found_target = t if isinstance(t, str) else None
+                    self._found_target = t if isinstance(t, str) and t else None
                     if self._found_target is None:
-                        self._retry_at = time.monotonic() + 3
+                        # stream not ready yet: look again soon; no stream: later
+                        self._retry_at = time.monotonic() + (0.5 if t == "" else 3)
                 run_bg(self._target, found)
             return False
         self._found_target = None      # re-resolve next time (MPD may recreate it)
@@ -306,7 +333,8 @@ class PipeWireCapture(FifoReader):
             self.proc = subprocess.Popen(
                 ["pw-record", "--target", target, "--format", "s16", "--rate", "44100",
                  "--channels", "2", "--latency", "512",
-                 "-P", "{ node.passive=true node.dont-reconnect=true media.name=\"Zebamp vis\" "
+                 "-P", f"{{ node.name={self.node_name} node.passive=true "
+                       "node.dont-reconnect=true media.name=\"Zebamp vis\" "
                        "node.description=\"Zebamp (visualizador)\" }", "-"],
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
         except OSError as e:
@@ -317,29 +345,35 @@ class PipeWireCapture(FifoReader):
         self.fd = self.proc.stdout.fileno()
         os.set_blocking(self.fd, False)
         self._started_at = time.monotonic()
-        self._bytes_at_start = self.bytes_in
+        self._link_state = "pending"
         return True
 
     def poll(self) -> bool:
         if self.proc is not None and self.proc.poll() is not None:
             self.close()          # stream went away (MPD restarted…); retry later
             self._retry_at = time.monotonic() + 2
-        got = super().poll()
-        if self.proc is not None:
-            if not self._stalled():
-                self._stall_backoff = 5.0
-            elif time.monotonic() - self._started_at > self._stall_backoff:
-                # Never linked: start over (backing off in case MPD is just paused).
-                log.debug("pw-record delivered no audio in %.0f s; restarting",
-                          self._stall_backoff)
-                self.close()
-                self._stall_backoff = min(self._stall_backoff * 2, 60.0)
-        return got
+        if (self._link_state == "pending" and self.proc is not None
+                and time.monotonic() - self._started_at > LINK_CHECK_DELAY):
+            self._link_state = "checking"
+            from .threads import run_bg
+            proc = self.proc
+            run_bg(lambda: is_linked(self.node_name), lambda ok: self._link_checked(proc, ok))
+        return super().poll()
 
-    def _stalled(self) -> bool:
-        """True until a quarter second of audio arrived.  An unlinked
-        pw-record still writes a few bytes, so "any data" is not enough."""
-        return self.bytes_in - self._bytes_at_start < self.rate * self.frame_bytes // 4
+    def _link_checked(self, proc, ok):
+        if proc is not self.proc:          # closed or restarted meanwhile
+            return
+        if ok is True:
+            self._link_state = "ok"
+            self._backoff = 1.0
+            return
+        if ok is None:                     # pw-dump failed: no verdict, leave it
+            self._link_state = "ok"
+            return
+        log.debug("pw-record is not linked; restarting in %.0f s", self._backoff)
+        self.close()
+        self._retry_at = time.monotonic() + self._backoff
+        self._backoff = min(self._backoff * 2, 30.0)
 
     def close(self):
         if self.proc is not None:
