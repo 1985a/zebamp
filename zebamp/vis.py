@@ -73,6 +73,7 @@ class FifoReader:
         self.buf = np.zeros(keep, dtype=np.float32)
         self._partial = b""
         self.got_data = False
+        self.bytes_in = 0        # raw bytes ever read (PipeWireCapture's watchdog)
         # MPD writes the fifo in bursts (~1000 frames every ~23 ms).  Keep a
         # history ring and read it with a cursor that advances in real time, so
         # every frame shows fresh audio whatever the frame rate.
@@ -126,6 +127,7 @@ class FifoReader:
                     break
                 chunks.append(d)
                 total += len(d)
+                self.bytes_in += len(d)
                 if total > 1 << 20:
                     break
         except BlockingIOError:
@@ -254,6 +256,7 @@ class PipeWireCapture(FifoReader):
         # pw-record can come up unlinked (e.g. while the EQ moves MPD's stream
         # at startup): the process stays alive but never delivers a byte.
         self._started_at = 0.0
+        self._bytes_at_start = 0
         self._stall_backoff = 5.0
 
     @staticmethod
@@ -314,7 +317,7 @@ class PipeWireCapture(FifoReader):
         self.fd = self.proc.stdout.fileno()
         os.set_blocking(self.fd, False)
         self._started_at = time.monotonic()
-        self.got_data = False
+        self._bytes_at_start = self.bytes_in
         return True
 
     def poll(self) -> bool:
@@ -322,15 +325,21 @@ class PipeWireCapture(FifoReader):
             self.close()          # stream went away (MPD restarted…); retry later
             self._retry_at = time.monotonic() + 2
         got = super().poll()
-        if got:
-            self._stall_backoff = 5.0
-        elif (self.proc is not None and not self.got_data
-              and time.monotonic() - self._started_at > self._stall_backoff):
-            # Never linked: start over (backing off in case MPD is just paused).
-            log.debug("pw-record delivered nothing in %.0f s; restarting", self._stall_backoff)
-            self.close()
-            self._stall_backoff = min(self._stall_backoff * 2, 60.0)
+        if self.proc is not None:
+            if not self._stalled():
+                self._stall_backoff = 5.0
+            elif time.monotonic() - self._started_at > self._stall_backoff:
+                # Never linked: start over (backing off in case MPD is just paused).
+                log.debug("pw-record delivered no audio in %.0f s; restarting",
+                          self._stall_backoff)
+                self.close()
+                self._stall_backoff = min(self._stall_backoff * 2, 60.0)
         return got
+
+    def _stalled(self) -> bool:
+        """True until a quarter second of audio arrived.  An unlinked
+        pw-record still writes a few bytes, so "any data" is not enough."""
+        return self.bytes_in - self._bytes_at_start < self.rate * self.frame_bytes // 4
 
     def close(self):
         if self.proc is not None:

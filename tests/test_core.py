@@ -350,8 +350,16 @@ class PipeWireCaptureStallTest(unittest.TestCase):
         self.assertIsNotNone(proc.poll())            # and the process is gone
         self.assertEqual(cap._stall_backoff, 10.0)   # next wait is longer
 
+    def test_few_bytes_are_not_audio(self):
+        # an unlinked pw-record writes ~24 bytes and then nothing
+        cap = self._fake_capture("import sys,time; sys.stdout.buffer.write(b'\\1'*24);"
+                                 "sys.stdout.flush(); time.sleep(30)")
+        time.sleep(0.3)
+        cap.poll()
+        self.assertIsNone(cap.proc)
+
     def test_working_process_is_kept(self):
-        cap = self._fake_capture("import sys,time; sys.stdout.buffer.write(b'\\0'*4096);"
+        cap = self._fake_capture("import sys,time; sys.stdout.buffer.write(b'\\0'*44100);"
                                  "sys.stdout.flush(); time.sleep(30)", age=0)
         deadline = time.monotonic() + 5
         while not cap.poll() and time.monotonic() < deadline:
