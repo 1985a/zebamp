@@ -251,6 +251,10 @@ class PipeWireCapture(FifoReader):
         super().__init__("pipewire:mpd", "44100:16:2", keep)
         self.proc = None
         self._retry_at = 0.0
+        # pw-record can come up unlinked (e.g. while the EQ moves MPD's stream
+        # at startup): the process stays alive but never delivers a byte.
+        self._started_at = 0.0
+        self._stall_backoff = 5.0
 
     @staticmethod
     def available() -> bool:
@@ -309,13 +313,24 @@ class PipeWireCapture(FifoReader):
             return False
         self.fd = self.proc.stdout.fileno()
         os.set_blocking(self.fd, False)
+        self._started_at = time.monotonic()
+        self.got_data = False
         return True
 
     def poll(self) -> bool:
         if self.proc is not None and self.proc.poll() is not None:
             self.close()          # stream went away (MPD restarted…); retry later
             self._retry_at = time.monotonic() + 2
-        return super().poll()
+        got = super().poll()
+        if got:
+            self._stall_backoff = 5.0
+        elif (self.proc is not None and not self.got_data
+              and time.monotonic() - self._started_at > self._stall_backoff):
+            # Never linked: start over (backing off in case MPD is just paused).
+            log.debug("pw-record delivered nothing in %.0f s; restarting", self._stall_backoff)
+            self.close()
+            self._stall_backoff = min(self._stall_backoff * 2, 60.0)
+        return got
 
     def close(self):
         if self.proc is not None:

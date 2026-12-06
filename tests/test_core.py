@@ -328,3 +328,37 @@ class TestPlayerWithMpd(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PipeWireCaptureStallTest(unittest.TestCase):
+    """A pw-record that never links must be restarted, with back-off."""
+
+    def _fake_capture(self, script, age=6):
+        from zebamp.vis import PipeWireCapture
+        cap = PipeWireCapture()
+        cap.proc = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE)
+        cap.fd = cap.proc.stdout.fileno()
+        os.set_blocking(cap.fd, False)
+        cap._started_at = time.monotonic() - age   # age > 5 s: past the grace period
+        return cap
+
+    def test_silent_process_is_restarted(self):
+        cap = self._fake_capture("import time; time.sleep(30)")
+        proc = cap.proc
+        self.assertFalse(cap.poll())
+        self.assertIsNone(cap.proc)                  # closed → will retry
+        self.assertIsNotNone(proc.poll())            # and the process is gone
+        self.assertEqual(cap._stall_backoff, 10.0)   # next wait is longer
+
+    def test_working_process_is_kept(self):
+        cap = self._fake_capture("import sys,time; sys.stdout.buffer.write(b'\\0'*4096);"
+                                 "sys.stdout.flush(); time.sleep(30)", age=0)
+        deadline = time.monotonic() + 5
+        while not cap.poll() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(cap.got_data)
+        self.assertIsNotNone(cap.proc)
+        cap._started_at -= 100
+        cap.poll()                                   # no new bytes, but it did work
+        self.assertIsNotNone(cap.proc)
+        cap.close()
