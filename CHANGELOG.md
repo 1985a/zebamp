@@ -3,9 +3,12 @@
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/);
 versiones según [PEP 440](https://peps.python.org/pep-0440/).
 
-## Sin publicar
+## 1.0.0 - 2026-12-13
 
 ### Nuevo
+- **Skins clásicos HD** (`.msz`): skins clásicos dibujados con 2 a 4 veces más
+  píxeles y el mismo diseño. Se ven nítidos al doble de tamaño, sin el
+  suavizado Scale2x.
 - **Calidad del audio** (Alt+Q): espectrograma de la canción con veredicto.
   Detecta el corte de agudos que dejan los formatos con pérdida, así que
   distingue un FLAC auténtico de uno hecho a partir de un MP3, una alta
@@ -22,6 +25,12 @@ versiones según [PEP 440](https://peps.python.org/pep-0440/).
 - Carpetas con escaneos del disco («…-Back.png», «…-Gatefold.png»…): se
   elige la portada por nombre y forma, no el archivo más grande (que podía
   ser un desplegable imposible de abrir), y se guarda una vez por álbum.
+- El visualizador ya no se queda muerto al arrancar: espera a que MPD tenga
+  formato de audio y comprueba que la captura de PipeWire quedó enlazada (si
+  no, la relanza).
+
+### Conocido
+- No probado aún en Hyprland (sí en sway).
 
 ## 1.0.0rc2 - 2026-11-12
 
