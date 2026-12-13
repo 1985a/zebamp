@@ -26,12 +26,32 @@ Requisitos (nombres de paquetes de Arch Linux):
 | Reconocer canciones por su sonido | `chromaprint` (`fpcalc`) |
 | Calidad del audio (espectrograma) | `ffmpeg` |
 
-En **Arch Linux**, como paquete (se actualiza con `git pull` y otro `makepkg -si`):
+En **Arch Linux**, lo más fácil: descarga `zebamp-1.0.0-1-any.pkg.tar.zst` de la
+[página de la versión](https://github.com/1985a/zebamp/releases/latest) e
+instálalo (pacman trae las dependencias):
+
+```sh
+sudo pacman -U zebamp-1.0.0-1-any.pkg.tar.zst
+```
+
+Para compilarlo tú en Arch, con el PKGBUILD de la versión (descarga el código
+de la etiqueta, lo compila y pasa las pruebas):
 
 ```sh
 git clone https://github.com/1985a/zebamp.git
-cd zebamp/packaging
+cd zebamp/packaging/release
 makepkg -si
+```
+
+O la rama principal, con lo último (se actualiza con `git pull` y otro
+`makepkg -si` en `zebamp/packaging`): paquete `zebamp-git`.
+
+En **otras distribuciones**, desde el código de la versión
+(`zebamp-1.0.0-src.tar.gz`, en la misma página):
+
+```sh
+tar xf zebamp-1.0.0-src.tar.gz && cd zebamp-1.0.0
+pip install --user .
 ```
 
 Desde el código (el lanzador busca la carpeta en `~/proyectos/zebamp`, o en
@@ -216,6 +236,11 @@ modernos de Winamp 5, funcionando en Zebamp:
 |---|---|
 | ![Skin clásico original de Winamp: ventana principal, ecualizador y lista](docs/capturas/winamp-clasico.png) | ![Skin Winamp Modern: ventana principal, lista y carátula](docs/capturas/winamp-modern.png) |
 
+**Clásico en HD** (`.msz`): el mismo diseño dibujado con 4 veces más píxeles,
+nítido al doble de tamaño (letras de la pantalla y botones redibujados):
+
+![Skin clásico en HD a doble tamaño: ventana principal, ecualizador y lista](docs/capturas/clasico-hd.png)
+
 **Bento**, con la biblioteca de medios dentro de la ventana:
 
 ![Skin Bento con la biblioteca de medios](docs/capturas/bento.png)
@@ -352,7 +377,10 @@ audio itself: MPD does, and Zebamp is its remote control.
 * Scrobbling to ListenBrainz and Last.fm, MPRIS, tray icon, notifications,
   sleep timer, several MPD servers.
 
-Install on Arch Linux with `cd packaging && makepkg -si`, start it with
+Install on Arch Linux with `sudo pacman -U zebamp-1.0.0-1-any.pkg.tar.zst`
+(from the [latest release](https://github.com/1985a/zebamp/releases/latest)),
+or build it with `cd packaging/release && makepkg -si`; on other systems,
+`pip install --user .` from `zebamp-1.0.0-src.tar.gz`. Start it with
 `zebamp --lang en` and choose **Menu › Options › Language › English** to keep
 it. Press **F1** in any window for the full guide. Licensed under the GNU GPL
 v3.0 or later.
