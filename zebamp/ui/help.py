@@ -222,6 +222,8 @@ archivo); no importan mayúsculas ni tildes.</li>
 <ul>
 <li><b>Clásicos</b> (<code>.wsz</code>): los de Winamp 2. El skin <b>Zebamp</b>
 predeterminado está dibujado en vectores y se ve nítido a cualquier tamaño.</li>
+<li><b>Clásicos HD</b> (<code>.msz</code>): el mismo diseño con 4 veces
+más detalle; se ven nítidos al doble de tamaño sin suavizado artificial.</li>
 <li><b>Modernos</b> (<code>.wal</code>): los de Winamp 3/5, como <b>Winamp Modern</b>,
 <b>Bento</b> y <b>Big Bento</b>, con sus scripts.</li>
 </ul>

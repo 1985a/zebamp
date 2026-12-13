@@ -475,7 +475,7 @@
  "Sistema": "System",
  "Skin aleatorio al iniciar": "Random skin at start-up",
  "Skin original incluido con Zebamp.": "Original skin included with Zebamp.",
- "Skins de Winamp (*.wsz *.wal *.zip);;Todos (*)": "Winamp skins (*.wsz *.wal *.zip);;All (*)",
+ "Skins de Winamp (*.wsz *.msz *.wal *.zip);;Todos (*)": "Winamp skins (*.wsz *.msz *.wal *.zip);;All (*)",
  "Solo lectura: {0}.": "Read-only: {0}.",
  "Solución de problemas": "Troubleshooting",
  "Sospechoso: el tamaño no corresponde al sonido": "Suspicious: the size does not match the sound",

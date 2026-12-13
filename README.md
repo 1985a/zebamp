@@ -234,6 +234,9 @@ Carpeta: `~/.local/share/zebamp/skins` (Alt+S → «Añadir skin…» los copia 
 * **Clásicos (.wsz/.zip/carpeta)**: todos los bitmaps estándar, `region.txt`
   (forma de la ventana), `viscolor.txt`, `pledit.txt`, `genex.bmp`, cursores
   `.cur`/`.ani`, `nums_ex.bmp`. Lo que falte se toma del skin interno.
+* **Clásicos HD (.msz)**: un skin clásico con los bitmaps a 2x–4x y el mismo
+  diseño. Zebamp lo reconoce por el tamaño de `main` (k × 275×116) y lo lleva al zoom de la ventana
+  promediando bloques, así que a 2x se ve nítido sin Scale2x.
 * **Modernos (.wal)**: XML de Wasabi (contenedores, layouts, grupos, capas,
   botones, toggles, textos, sliders, vis, eqvis, estado, capas animadas,
   fuentes TTF y bitmap) y una máquina virtual **MAKI** que ejecuta los scripts

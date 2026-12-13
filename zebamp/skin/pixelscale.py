@@ -70,11 +70,16 @@ def scale3x(a: np.ndarray) -> np.ndarray:
 
 def _down2(a: np.ndarray) -> np.ndarray:
     """Average 2x2 blocks (in premultiplied space): antialiased edges."""
+    return _down(a, 2)
+
+
+def _down(a: np.ndarray, n: int) -> np.ndarray:
+    """Average n x n blocks in premultiplied space (box filter)."""
     ch = np.stack([(a >> s) & 0xFF for s in (24, 16, 8, 0)], axis=-1).astype(np.float32)
     al = ch[..., 0:1] / 255.0
     ch[..., 1:] *= al                       # premultiply rgb
-    h, w = a.shape[0] // 2, a.shape[1] // 2
-    ch = ch[:h * 2, :w * 2].reshape(h, 2, w, 2, 4).mean(axis=(1, 3))
+    h, w = a.shape[0] // n, a.shape[1] // n
+    ch = ch[:h * n, :w * n].reshape(h, n, w, n, 4).mean(axis=(1, 3))
     alpha = ch[..., 0]
     rgb = np.where(alpha[..., None] > 0, ch[..., 1:] / np.maximum(alpha[..., None] / 255.0, 1e-6), 0)
     out = np.clip(np.rint(np.concatenate([alpha[..., None], rgb], axis=-1)), 0, 255).astype(np.uint32)
@@ -102,3 +107,34 @@ def upscale(img: QImage, k: int, aa: bool = True) -> QImage:
     out = _to_image(a)
     out.setDevicePixelRatio(k)
     return out
+
+
+def sample_1x(img: QImage, k: int) -> QImage:
+    """The centre pixel of each k x k block: an HD sheet seen at 1x, for
+    sampling the skin's colours at classic coordinates."""
+    if k <= 1:
+        return img
+    return _to_image(_to_array(img)[k // 2::k, k // 2::k])
+
+
+def resample_hd(img: QImage, k: int, target: int) -> QImage:
+    """Bring a sheet drawn at k x the classic size to `target` x.
+
+    Whole-number reductions (4 -> 2, 4 -> 1) average blocks, so the HD
+    detail turns into clean antialiasing; other ratios use Qt's smooth
+    filter.  The result carries devicePixelRatio = target.
+    """
+    target = max(1, int(target))
+    if target != k:
+        if k % target == 0:
+            img = _to_image(_down(_to_array(img), k // target))
+        else:
+            from PySide6.QtCore import Qt
+            w, h = img.width() // k * target, img.height() // k * target
+            img = img.scaled(w, h, Qt.AspectRatioMode.IgnoreAspectRatio,
+                             Qt.TransformationMode.SmoothTransformation)
+            img = img.convertToFormat(QImage.Format.Format_ARGB32)
+    else:
+        img = img.copy()
+    img.setDevicePixelRatio(target)
+    return img

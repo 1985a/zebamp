@@ -5,6 +5,7 @@
     <comment xml:lang="es">Skin clásico de Winamp</comment>
     <sub-class-of type="application/zip"/>
     <glob pattern="*.wsz"/>
+    <glob pattern="*.msz"/>
   </mime-type>
   <mime-type type="application/x-winamp3-skin">
     <comment>Winamp 3/5 modern skin</comment>

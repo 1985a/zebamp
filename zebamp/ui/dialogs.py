@@ -853,7 +853,7 @@ class SkinBrowser(QDialog):
 
     def _add(self):
         files, _ = QFileDialog.getOpenFileNames(self, tr("Añadir skins"), os.path.expanduser("~/Downloads"),
-                                                tr("Skins de Winamp (*.wsz *.wal *.zip);;Todos (*)"))
+                                                tr("Skins de Winamp (*.wsz *.msz *.wal *.zip);;Todos (*)"))
         for f in files:
             install_skin(f)
         self._refresh()

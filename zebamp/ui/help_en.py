@@ -205,6 +205,8 @@ name); upper case and accents do not matter.</li>
 <ul>
 <li><b>Classic</b> (<code>.wsz</code>): those of Winamp 2. The default <b>Zebamp</b> skin
 is drawn with vectors and looks sharp at any size.</li>
+<li><b>Classic HD</b> (<code>.msz</code>): the same layout drawn with 4 times the
+detail; they stay sharp at double size without artificial smoothing.</li>
 <li><b>Modern</b> (<code>.wal</code>): those of Winamp 3/5, such as <b>Winamp Modern</b>,
 <b>Bento</b> and <b>Big Bento</b>, with their scripts.</li>
 </ul>

@@ -207,6 +207,7 @@ class ClassicSkin:
         # `res`: sheets are drawn at res x the classic pixel size (vector skins
         # render at the screen zoom so they stay sharp).  Coordinates stay 1x.
         self.res = max(1, int(res))
+        self.hd = 1              # >1: an HD skin drawn at hd x the pixels
         self.name = name
         self.path = path
         self.fallback = fallback
@@ -392,14 +393,51 @@ CURSOR_NAMES = ["normal", "close", "mainmenu", "min", "posbar", "songname",
                 "pvscroll", "pwinbut", "pwsnorm", "pwssize", "volbar"]
 
 
-def load_classic(path: str, fallback: ClassicSkin | None = None, smooth: int = 1) -> ClassicSkin:
-    """`smooth` > 1 enlarges the bitmaps with Scale2x/3x for that zoom."""
+HD_EXT = ".msz"
+MAIN_W, MAIN_H = 275, 116
+
+
+def hd_factor(sheets: dict[str, QImage | None]) -> int:
+    """How many times the classic size an HD skin is drawn at, or 1.
+
+    HD skins (.msz) are classic skins whose bitmaps are drawn at
+    k x the pixels with the same layout: MAIN is exactly k * 275 x k * 116
+    and every sheet divides evenly by k.  Anything else is a normal skin
+    (many classic skins have oversized sheets, so MAIN alone decides).
+    """
+    main = sheets.get("MAIN")
+    if main is None:
+        return 1
+    k = main.width() // MAIN_W
+    if k < 2 or main.width() != k * MAIN_W or main.height() != k * MAIN_H:
+        return 1
+    if all(img.width() % k == 0 and img.height() % k == 0
+           for img in sheets.values() if img is not None):
+        return k
+    return 1
+
+
+def load_classic(path: str, fallback: ClassicSkin | None = None, smooth: int = 1,
+                 zoom: int = 1) -> ClassicSkin:
+    """`smooth` > 1 enlarges the bitmaps with Scale2x/3x for that zoom.
+
+    HD skins are instead brought to `zoom` (the window scale) from their
+    own resolution, so they look sharp whatever `smooth` says.
+    """
     src = SkinSource(path)
     try:
         sheets: dict[str, QImage | None] = {}
         for sheet, fname in SP.SHEET_FILES.items():
             data = src.find(fname)
             sheets[sheet] = decode_image(data) if data else None
+        hd = hd_factor(sheets)
+        hd_sheets = None
+        if hd > 1:
+            from .pixelscale import sample_1x
+            # colours below are sampled at classic coordinates
+            hd_sheets = sheets
+            sheets = {k: (sample_1x(v, hd) if v is not None else None)
+                      for k, v in hd_sheets.items()}
         if sheets["NUMBERS"] is None and sheets["NUMS_EX"] is None and fallback:
             sheets["NUMBERS"] = None
         nums_ex = sheets["NUMS_EX"] is not None
@@ -448,7 +486,16 @@ def load_classic(path: str, fallback: ClassicSkin | None = None, smooth: int = 1
                            viscolors=viscolors, pledit=pledit, region=region,
                            cursors=cursors, genex_colors=genex_colors,
                            nums_ex=nums_ex)
-        if smooth > 1:
+        skin.hd = hd
+        if hd_sheets is not None:
+            from .pixelscale import resample_hd
+            target = max(1, int(zoom))
+            skin.sheets = {k: (resample_hd(v, hd, target) if v is not None else None)
+                           for k, v in hd_sheets.items()}
+            skin.res = target
+            skin._cache.clear()
+            skin._font_glyphs.clear()
+        elif smooth > 1:
             from .pixelscale import upscale
             # colours were sampled at 1x above; now swap in the enlarged sheets
             skin.sheets = {k: (upscale(v, smooth) if v is not None else None)

@@ -168,6 +168,81 @@ class TestSupersampledUpscale(unittest.TestCase):
         self.assertTrue(any(0 < a < 255 for a in alphas))   # antialiased edges
 
 
+class TestHdSkin(unittest.TestCase):
+    """HD skins (.msz): bitmaps at k x the pixels, same layout."""
+
+    def _make_skin(self, folder, k, text_rgb=0xFF00FF00):
+        os.makedirs(folder, exist_ok=True)
+
+        def sheet(name, w, h, rgb=0xFF203040):
+            img = QImage(w * k, h * k, QImage.Format.Format_ARGB32)
+            img.fill(rgb)
+            img.save(os.path.join(folder, name + ".png"))
+            return img
+
+        sheet("MAIN", 275, 116)
+        sheet("CBUTTONS", 136, 36)
+        text = QImage(155 * k, 18 * k, QImage.Format.Format_ARGB32)
+        text.fill(0xFF000000)
+        for y in range(1 * k, 5 * k):          # glyph pixels in the first row
+            for x in range(2 * k, 4 * k):
+                text.setPixel(x, y, text_rgb)
+        text.save(os.path.join(folder, "TEXT.png"))
+
+    def test_factor_detection(self):
+        from zebamp.skin.classic import hd_factor
+
+        def img(w, h):
+            return QImage(w, h, QImage.Format.Format_ARGB32)
+        self.assertEqual(hd_factor({"MAIN": img(275, 116)}), 1)
+        self.assertEqual(hd_factor({"MAIN": img(1100, 464)}), 4)
+        self.assertEqual(hd_factor({"MAIN": img(550, 232), "TEXT": img(310, 36)}), 2)
+        # an oversized classic MAIN is not HD
+        self.assertEqual(hd_factor({"MAIN": img(550, 240)}), 1)
+        # a sheet that does not divide by k is not HD either
+        self.assertEqual(hd_factor({"MAIN": img(1100, 464), "TEXT": img(621, 72)}), 1)
+        self.assertEqual(hd_factor({"MAIN": None}), 1)
+
+    def test_loads_at_window_zoom(self):
+        from zebamp.skin.classic import load_classic
+        d = os.path.join(tempfile.mkdtemp(), "hd")
+        self._make_skin(d, 4)
+        for zoom in (1, 2, 3, 4):
+            sk = load_classic(d, smooth=1, zoom=zoom)
+            self.assertEqual(sk.hd, 4)
+            self.assertEqual(sk.res, zoom)
+            self.assertEqual(sk.sheet_size("MAIN"), (275, 116))
+            self.assertEqual(sk.sheet("MAIN").width(), 275 * zoom)
+            pm = sk.sprite("CBUTTONS", "PLAY")
+            self.assertAlmostEqual(pm.devicePixelRatio(), zoom)
+            # colours come from classic coordinates of the HD sheets
+            self.assertEqual(sk.text_fg.rgb(), 0xFF00FF00)
+            self.assertEqual(sk.pixel("MAIN", 10, 10).rgb(), 0xFF203040)
+
+    def test_classic_skin_unchanged(self):
+        from zebamp.skin.classic import load_classic
+        d = os.path.join(tempfile.mkdtemp(), "sd")
+        self._make_skin(d, 1)
+        sk = load_classic(d, smooth=1, zoom=2)
+        self.assertEqual((sk.hd, sk.res), (1, 1))
+        sk = load_classic(d, smooth=2, zoom=2)
+        self.assertEqual((sk.hd, sk.res), (1, 2))
+
+    def test_box_downscale_averages(self):
+        from zebamp.skin.pixelscale import resample_hd
+        img = QImage(4, 4, QImage.Format.Format_ARGB32)
+        img.fill(0xFF000000)
+        for y in range(4):
+            for x in range(0, 4, 2):
+                img.setPixel(x, y, 0xFFFFFFFF)   # alternating columns
+        out = resample_hd(img, 4, 1)
+        self.assertEqual((out.width(), out.height()), (1, 1))
+        self.assertEqual(out.pixel(0, 0) & 0xFF, 128)  # grey, not one column
+        out = resample_hd(img, 4, 3)
+        self.assertEqual((out.width(), out.height()), (3, 3))
+        self.assertAlmostEqual(out.devicePixelRatio(), 3)
+
+
 class TestNewFeatures(unittest.TestCase):
     def test_gamma(self):
         from PySide6.QtGui import QColor

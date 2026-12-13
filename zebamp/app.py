@@ -548,7 +548,8 @@ class ZebampApp:
             else:
                 if not is_classic_skin(path):
                     raise ValueError("no parece un skin de Winamp")
-                skin = load_classic(path, fallback=self.base_skin, smooth=self._classic_smooth())
+                skin = load_classic(path, fallback=self.base_skin, smooth=self._classic_smooth(),
+                                    zoom=self.scale)
                 self._stop_modern()
                 self.skin = skin
         except Exception as e:
@@ -645,7 +646,7 @@ class ZebampApp:
             for e in entries:
                 full = os.path.join(d, e)
                 ext = os.path.splitext(e)[1].lower()
-                is_skin = ext in (".wsz", ".zip", ".wal") or (
+                is_skin = ext in (".wsz", ".msz", ".zip", ".wal") or (
                     os.path.isdir(full) and (is_classic_skin(full) or _is_modern_dir(full)))
                 if is_skin and full not in seen:
                     seen.add(full)
@@ -1076,7 +1077,7 @@ class ZebampApp:
         if full and self.milkdrop is not None:
             self.milkdrop.showFullScreen()
 
-    SKIN_EXT = (".wsz", ".wal")
+    SKIN_EXT = (".wsz", ".msz", ".wal")
     LIST_EXT = (".m3u", ".m3u8", ".pls")
 
     def open_paths(self, files: list[str]):
@@ -1395,7 +1396,7 @@ class ZebampApp:
 
     def pick_skin_file(self):
         f, _ = QFileDialog.getOpenFileName(None, tr("Cargar skin"), os.path.expanduser("~/Downloads"),
-                                           tr("Skins de Winamp (*.wsz *.wal *.zip);;Todos (*)"))
+                                           tr("Skins de Winamp (*.wsz *.msz *.wal *.zip);;Todos (*)"))
         if f:
             from .ui.dialogs import install_skin
             dest = install_skin(f)
