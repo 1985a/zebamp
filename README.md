@@ -172,8 +172,16 @@ memoria (se carga en segundo plano al arrancar, ~1 s, y queda en caché en
 `~/.cache/zebamp`; se renueva cuando cambia la base de datos de MPD). Todas las
 palabras, sin importar tildes, en etiquetas y nombre de archivo. Enter
 reproduce, Ctrl+Enter a continuación, Insert/Shift+Enter añade a la lista.
+La columna **Calidad** muestra el códec y la calidad real de cada archivo
+(kbps, o bits y frecuencia en los formatos sin pérdida, leídos de su cabecera)
+con un punto de color: rojo baja, amarillo media, verde alta, azul sin pérdida
+y morado alta resolución. Así se distinguen las copias repetidas de una misma
+canción. Solo se leen los archivos que están a la vista, en segundo plano;
+Alt+Q o el clic derecho abren el espectrograma de la copia elegida.
 
-**Ecualizador**: 10 bandas + preamp, curva, preajustes de Winamp, preajustes
+![Búsqueda con siete copias de una canción en distinta calidad](docs/capturas/busqueda-calidad.png)
+
+**Ecualizador**: 10 bandas + preamp, curva (suave en los skins HD), preajustes de Winamp, preajustes
 propios, importar/exportar `.eqf`, «Auto» por género. El audio se ecualiza con
 un filtro de PipeWire («Zebamp EQ») que se intercala entre MPD y la salida que
 ya usaba; al apagarlo, MPD vuelve a su salida original. Al cerrar Zebamp el
