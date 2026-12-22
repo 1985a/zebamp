@@ -1,6 +1,8 @@
 """Classic equalizer window."""
 from __future__ import annotations
 
+from bisect import bisect_right
+
 from PySide6.QtCore import QPoint, QPointF, QRect, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
 
@@ -43,7 +45,7 @@ def spline(xs, ys, out_x):
         d[j] = (c[j + 1] - c[j]) / (3 * h[j])
     out = []
     for x in out_x:
-        j = min(n - 2, max(0, next((k for k in range(n - 1) if x < xs[k + 1]), n - 2)))
+        j = min(n - 2, max(0, bisect_right(xs, x) - 1))
         dx = x - xs[j]
         out.append(ys[j] + b[j] * dx + c[j] * dx * dx + d[j] * dx ** 3)
     return out
@@ -197,34 +199,43 @@ class EqPanel(SkinPanel):
 
     def _paint_smooth_curve(self, p: QPainter, ys: list[float], k: int):
         """The curve as an antialiased line one classic pixel thick, coloured
-        by height from the skin's colour strip read at its full resolution."""
+        by height from the skin's colour strip read at its full resolution.
+        The path and the colours are kept until the bands or the skin change
+        (dragging a slider repaints many times)."""
         gh = GRAPH.height()
-        xs = [i / k for i in range(CURVE_W * k + 1)]
-        path = QPainterPath()
-        for i, (x, y) in enumerate(zip(xs, spline(BAND_XS, ys, xs))):
-            # +0.5: through the middle of the pixels the 1x curve would light
-            pt = QPointF(GRAPH.left() + CURVE_X + x + 0.5,
-                         GRAPH.top() + max(0.0, min(gh - 1.0, y)) + 0.5)
-            if i:
-                path.lineTo(pt)
-            else:
-                path.moveTo(pt)
-        grad = QLinearGradient(0, GRAPH.top(), 0, GRAPH.top() + gh)
+        key = (tuple(ys), k)
+        cache = self.__dict__.setdefault("_curve_cache", {})
+        if cache.get("path_key") != key:
+            xs = [i / k for i in range(CURVE_W * k + 1)]
+            path = QPainterPath()
+            for i, (x, y) in enumerate(zip(xs, spline(BAND_XS, ys, xs))):
+                # +0.5: through the middle of the pixels the 1x curve would light
+                pt = QPointF(GRAPH.left() + CURVE_X + x + 0.5,
+                             GRAPH.top() + max(0.0, min(gh - 1.0, y)) + 0.5)
+                if i:
+                    path.lineTo(pt)
+                else:
+                    path.moveTo(pt)
+            cache["path_key"], cache["path"] = key, path
         img = self.skin.sheet("EQMAIN")
-        cx = 115 * k + k // 2
-        rows = gh * k
-        for r in range(rows):
-            x, y = cx, 294 * k + r
-            c = QColor(img.pixel(x, y)) if img is not None and img.rect().contains(x, y) else QColor(0, 0, 0)
-            grad.setColorAt((r + 0.5) / rows, c)
-        pen = QPen(grad, 1.0)
-        pen.setCapStyle(Qt.PenCapStyle.FlatCap)
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        pen_key = (img.cacheKey() if img is not None else 0, k)
+        if cache.get("pen_key") != pen_key:
+            grad = QLinearGradient(0, GRAPH.top(), 0, GRAPH.top() + gh)
+            cx = 115 * k + k // 2
+            rows = gh * k
+            for r in range(rows):
+                x, y = cx, 294 * k + r
+                c = QColor(img.pixel(x, y)) if img is not None and img.rect().contains(x, y) else QColor(0, 0, 0)
+                grad.setColorAt((r + 0.5) / rows, c)
+            pen = QPen(grad, 1.0)
+            pen.setCapStyle(Qt.PenCapStyle.FlatCap)
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            cache["pen_key"], cache["pen"] = pen_key, pen
         p.save()
         p.setClipRect(QRect(GRAPH.left() + CURVE_X, GRAPH.top(), CURVE_W + 1, gh),
                       Qt.ClipOperation.IntersectClip)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        p.setPen(pen)
+        p.setPen(cache["pen"])
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawPath(path)
+        p.drawPath(cache["path"])
         p.restore()

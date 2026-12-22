@@ -77,7 +77,7 @@ class TestGrades(unittest.TestCase):
         opus = F.grade_from_info("OggOpus", info(bitrate=133115, channels=2, length=217))
         self.assertEqual((opus.codec, opus.tier), ("OPUS", F.HIGH))
         ogg = F.grade_from_info("OggVorbis", info(bitrate=128003, sample_rate=44100, channels=2, length=9))
-        self.assertEqual((ogg.text, ogg.tier), ("OGG 128 kbps", F.MEDIUM))
+        self.assertEqual((ogg.text, ogg.tier), ("OGG 128 kbps", F.MEDIUM))    # no size known: the header
         mp2 = F.grade_from_info("MP3", info(bitrate=192000, layer=2, sample_rate=48000, channels=2, length=9))
         self.assertEqual(mp2.codec, "MP2")
         self.assertIsNone(F.grade_from_info("SMF", info(length=60)))
@@ -88,6 +88,16 @@ class TestGrades(unittest.TestCase):
                               file_size=3_000_000, tag_bytes=1_000_000)
         self.assertEqual((g.kbps, g.approx, g.text), (160, True, "OPUS ≈160 kbps"))
         self.assertEqual(F.grade_from_info("OggOpus", info(length=0), file_size=10).kbps, 0)
+
+    def test_vorbis_uses_the_real_average_not_the_nominal_rate(self):
+        # header says 128 kbps; 0.8 MB of audio in 221 s is ~29 kbps
+        g = F.grade_from_info("OggVorbis", info(bitrate=128000, sample_rate=44100, channels=2, length=221.0),
+                              file_size=800_000)
+        self.assertEqual((g.kbps, g.tier, g.approx), (29, F.LOW, False))
+        # pictures in the comments do not count as audio
+        g = F.grade_from_info("OggVorbis", info(bitrate=128000, length=100.0),
+                              file_size=2_600_000, tag_bytes=1_000_000)
+        self.assertEqual(g.kbps, 128)
 
     def test_without_the_file(self):
         self.assertEqual(F.parse_mpd_format("44100:16:2"), (44100, 16, 2))

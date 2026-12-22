@@ -161,7 +161,12 @@ def grade_from_info(kind: str, info, file_size: int = 0, tag_bytes: int = 0) -> 
     length = float(getattr(info, "length", 0) or 0)
     bps = int(getattr(info, "bitrate", 0) or 0)
     approx = False
-    if bps <= 0 and length > 0 and file_size > tag_bytes:
+    if kind == "OggVorbis" and length > 0 and file_size > tag_bytes:
+        # Vorbis headers carry the *nominal* rate the encoder aimed at; the
+        # real average (VBR) can be far from it.  The file size tells it
+        # (Ogg framing is ~1 %, pictures are left out).
+        bps = int((file_size - tag_bytes) * 8 / length)
+    elif bps <= 0 and length > 0 and file_size > tag_bytes:
         bps = int((file_size - tag_bytes) * 8 / length)
         approx = True
     mode = str(getattr(info, "bitrate_mode", "") or "")
