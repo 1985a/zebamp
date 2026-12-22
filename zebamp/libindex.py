@@ -20,8 +20,9 @@ from PySide6.QtCore import QObject, QTimer, Signal
 log = logging.getLogger(__name__)
 
 CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")), "zebamp")
-FIELDS = ("file", "title", "artist", "album", "albumartist", "genre", "duration", "date")
-CACHE_VERSION = 3      # bump when FIELDS change: older caches are rebuilt
+FIELDS = ("file", "title", "artist", "album", "albumartist", "genre", "duration", "date",
+          "format", "range")
+CACHE_VERSION = 4      # bump when FIELDS change: older caches are rebuilt
 CHUNK = 5000
 
 
@@ -41,7 +42,7 @@ def _row(song: dict) -> list:
     dur = song.get("duration") or song.get("time") or ""
     return [song.get("file", ""), _first(song.get("title")), _first(song.get("artist")),
             _first(song.get("album")), _first(song.get("albumartist")), _first(song.get("genre")),
-            dur, _first(song.get("date"))]
+            dur, _first(song.get("date")), _first(song.get("format")), _first(song.get("range"))]
 
 
 def _hay(row) -> str:

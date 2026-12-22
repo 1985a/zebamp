@@ -3,6 +3,19 @@
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/);
 versiones según [PEP 440](https://peps.python.org/pep-0440/).
 
+## Sin publicar
+
+### Nuevo
+- **Calidad en la búsqueda** (Ctrl+F): columna con el códec y la calidad real
+  de cada archivo (kbps, bits y frecuencia, leídos de su cabecera) y un punto
+  de color: baja, media, alta, sin pérdida o alta resolución. Distingue las
+  copias repetidas de una misma canción. Alt+Q o el menú contextual abren su
+  espectrograma.
+
+### Cambiado
+- La curva del ecualizador es una línea suave en los skins HD (y con el
+  suavizado Scale2x o el skin vectorial) en lugar de escalones de 1×.
+
 ## 1.0.0 - 2026-12-13
 
 ### Nuevo

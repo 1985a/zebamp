@@ -424,23 +424,35 @@ class JumpToFileDialog(QDialog):
 
 
 class _ResultModel(QAbstractTableModel):
-    HEAD = [tr("Título"), tr("Artista"), tr("Álbum"), tr("Duración")]
+    HEAD = [tr("Título"), tr("Artista"), tr("Álbum"), tr("Duración"), tr("Calidad")]
+    QUALITY = 4
 
-    def __init__(self):
+    def __init__(self, quality=None):
         super().__init__()
         self.rows: list = []      # row lists (see libindex.FIELDS)
         self.idx: list[int] = []
+        # filequality.QualityReader: read as rows are shown, never all at once
+        self.quality = quality
+        self._dots: dict = {}           # tier -> QIcon
+        self._changed = QTimer(self)
+        self._changed.setSingleShot(True)
+        self._changed.setInterval(60)
+        self._changed.timeout.connect(self._quality_changed)
+        if quality is not None:
+            quality.ready.connect(self._quality_ready)
 
     def set(self, rows, idx):
         self.beginResetModel()
         self.rows, self.idx = rows, idx
+        if self.quality is not None:
+            self.quality.want()           # a new search: drop what the old one asked for
         self.endResetModel()
 
     def rowCount(self, parent=QModelIndex()):
         return 0 if parent.isValid() else len(self.idx)
 
     def columnCount(self, parent=QModelIndex()):
-        return 4
+        return 5 if self.quality is not None else 4
 
     def headerData(self, section, orient, role=Qt.ItemDataRole.DisplayRole):
         if orient == Qt.Orientation.Horizontal and role == Qt.ItemDataRole.DisplayRole:
@@ -450,11 +462,48 @@ class _ResultModel(QAbstractTableModel):
     def row(self, r):
         return self.rows[self.idx[r]]
 
+    def _quality_ready(self):
+        # many files finish close together: one repaint for all of them
+        if not self._changed.isActive():
+            self._changed.start()
+
+    def _quality_changed(self):
+        if self.idx:
+            self.dataChanged.emit(self.index(0, self.QUALITY), self.index(len(self.idx) - 1, self.QUALITY))
+
+    def _dot(self, tier: str):
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QColor, QIcon
+        icon = self._dots.get(tier)
+        if icon is None:
+            from ..filequality import TIER_COLORS
+            pm = QPixmap(10, 10)
+            pm.fill(Qt.GlobalColor.transparent)
+            p = QPainter(pm)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            # a light rim: the dot stays visible on a selected (blue) row
+            p.setPen(QColor(255, 255, 255, 220))
+            p.setBrush(QColor(TIER_COLORS[tier]))
+            p.drawEllipse(QRectF(0.5, 0.5, 9, 9))
+            p.end()
+            # the same picture when selected: Qt would tint it with the highlight
+            icon = QIcon()
+            for mode in (QIcon.Mode.Normal, QIcon.Mode.Selected, QIcon.Mode.Active):
+                icon.addPixmap(pm, mode)
+            self._dots[tier] = icon
+        return icon
+
+    def grade(self, r):
+        """The quality of row r if already read (None otherwise; asks for it)."""
+        return self.quality.get(self.row(r)[0]) if self.quality is not None else None
+
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
         if not index.isValid():
             return None
         row = self.rows[self.idx[index.row()]]
         c = index.column()
+        if c == self.QUALITY:
+            return self._quality_data(index.row(), row, role)
         if role == Qt.ItemDataRole.DisplayRole:
             if c == 0:
                 return row[1] or os.path.basename(row[0])
@@ -472,6 +521,22 @@ class _ResultModel(QAbstractTableModel):
             return int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         return None
 
+    def _quality_data(self, r, row, role):
+        if role not in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.DecorationRole,
+                        Qt.ItemDataRole.ToolTipRole):
+            return None
+        g = self.grade(r)
+        if role == Qt.ItemDataRole.DisplayRole:
+            return "…" if g is None else g.text
+        if g is None:
+            return None
+        if role == Qt.ItemDataRole.DecorationRole:
+            return self._dot(g.tier) if g.tier else None
+        if not g.codec:
+            return None
+        return (g.detail + "\n" + row[0] + "\n" +
+                tr("Alt+Q: espectrograma, para ver si la calidad es auténtica"))
+
 
 class SearchLibraryDialog(QDialog):
     """Instant search over the whole MPD library (Ctrl+F / F3 / /).
@@ -487,7 +552,7 @@ class SearchLibraryDialog(QDialog):
         self.app = app
         self.index = app.library_index
         self.setWindowTitle(tr("Buscar canciones"))
-        self.resize(820, 520)
+        self.resize(980, 520)
         lay = QVBoxLayout(self)
         self.edit = QLineEdit()
         self.edit.setPlaceholderText(tr("Artista, título, álbum, género, archivo…  (sin importar tildes)"))
@@ -495,7 +560,22 @@ class SearchLibraryDialog(QDialog):
         self.edit.installEventFilter(self)
         lay.addWidget(self.edit)
         from PySide6.QtWidgets import QHeaderView, QTreeView
-        self.model = _ResultModel()
+        from ..audioquality import audio_file_of
+        from ..filequality import QualityReader
+        by_file = self.index.by_file
+
+        def mpd_format(uri):
+            r = by_file().get(uri)
+            return r[8] if r is not None and len(r) > 8 else ""
+
+        def locate(uri):
+            r = by_file().get(uri)
+            song = {"file": uri}
+            if r is not None and len(r) > 9 and r[9]:
+                song["range"] = r[9]
+            return audio_file_of(song, app.player.music_directory)
+        self.quality = QualityReader(locate, mpd_format)
+        self.model = _ResultModel(self.quality)
         self.list = QTreeView()
         self.list.setModel(self.model)
         self.list.setRootIsDecorated(False)
@@ -511,7 +591,12 @@ class SearchLibraryDialog(QDialog):
             hv.resizeSection(c, 200)
         hv.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
         hv.resizeSection(3, 70)
+        hv.setSectionResizeMode(4, QHeaderView.ResizeMode.Interactive)
+        hv.resizeSection(4, 170)
         self.list.activated.connect(lambda *_: self._play())
+        self.list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.list.customContextMenuRequested.connect(self._context_menu)
+        self.list.installEventFilter(self)
         lay.addWidget(self.list)
         self.status = QLabel("")
         lay.addWidget(self.status)
@@ -586,6 +671,34 @@ class SearchLibraryDialog(QDialog):
             self.app.player.add(uris, play_first=True)
             self.accept()
 
+    def _current_song(self) -> dict | None:
+        """The highlighted result as a song dict (for the spectrogram)."""
+        ix = self.list.currentIndex()
+        if not ix.isValid():
+            return None
+        r = self.model.row(ix.row())
+        song = {"file": r[0], "title": r[1], "artist": r[2] or r[4], "album": r[3]}
+        if len(r) > 9 and r[9]:
+            song["range"] = r[9]
+        return song
+
+    def _show_quality(self):
+        song = self._current_song()
+        if song:
+            self.app.show_quality(song)
+
+    def _context_menu(self, pos):
+        from PySide6.QtWidgets import QMenu
+        if not self.list.indexAt(pos).isValid():
+            return
+        m = QMenu(self)
+        m.addAction(tr("Reproducir (Enter)"), self._play)
+        m.addAction(tr("A continuación (Ctrl+Enter)"), self._play_next)
+        m.addAction(tr("Añadir a la lista (Insert)"), self._enqueue)
+        m.addSeparator()
+        m.addAction(tr("Calidad del audio (espectrograma)…") + "\tAlt+Q", self._show_quality)
+        m.exec(self.list.viewport().mapToGlobal(pos))
+
     def _play_next(self):
         uris = self._uris()
         if not uris:
@@ -603,6 +716,11 @@ class SearchLibraryDialog(QDialog):
         if ev.type() == ev.Type.KeyPress:
             k = ev.key()
             mods = ev.modifiers()
+            if k == Qt.Key.Key_Q and mods & Qt.KeyboardModifier.AltModifier:
+                self._show_quality()
+                return True
+            if obj is not self.edit:
+                return super().eventFilter(obj, ev)
             if k in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
                 if self._timer.isActive():
                     self._timer.stop()
