@@ -12,6 +12,10 @@ versiones según [PEP 440](https://peps.python.org/pep-0440/).
   copias repetidas de una misma canción. Alt+Q o el menú contextual abren su
   espectrograma.
 
+- En la búsqueda, una palabra como `.flac` o `.mp3` filtra por tipo de archivo
+  (antes era texto: `.flac` también encontraba MP3 de carpetas como
+  `DJ.Flacon`).
+
 ### Cambiado
 - La curva del ecualizador es una línea suave en los skins HD (y con el
   suavizado Scale2x o el skin vectorial) en lugar de escalones de 1×.

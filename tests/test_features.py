@@ -152,6 +152,34 @@ class TestLibraryIndex(unittest.TestCase):
         self.assertEqual(idx.search("pop"), [0, 2])            # full rescan
         self.assertEqual(idx.search("zz"), [])
 
+    def test_extension_word_filters_by_file_type(self):
+        from zebamp import libindex
+        idx = libindex.LibraryIndex.__new__(libindex.LibraryIndex)
+        rows = [["DJ.Flacon.-.Mix/01. Intro.mp3", "Intro", "DJ Flacon", "Mix", "", "", "200"],
+                ["Bob/Love you.FLAC", "Love You", "Bob", "Dos", "", "Rock", "180"],
+                ["Bob/Love you.mp3", "Love You", "Bob", "Dos", "", "Rock", "180"],
+                ["Sets/.flac rips/Track.ogg", "Track", "Cleo", "", "", "", "150"],
+                ["Bob/Album.cue/track0001", "Uno", "Bob", "Dos", "", "", "100"]]
+        idx.rows = rows
+        idx.hay = [libindex._hay(r) for r in rows]
+        idx._last_q = None
+        # «.flac» is the type of file, not text: «DJ.Flacon» and a folder
+        # named «.flac rips» do not count
+        self.assertEqual(idx.search(".flac"), [1])
+        self.assertEqual(idx.search(".mp3"), [0, 2])
+        self.assertEqual(idx.search("bob .mp3"), [2])
+        self.assertEqual(idx.search(".mp3 bob"), [2])
+        # typing on: «.fla» is still text (no such type), «.flac» narrows it
+        self.assertEqual(idx.search(".fla"), [0, 1, 3])
+        self.assertEqual(idx.search(".flac"), [1])
+        # and from the type back to text that is not a narrowing: full rescan
+        self.assertEqual(idx.search(".flacon"), [0])
+        # a word that is not an audio type stays a text search
+        self.assertEqual(idx.search(".cue"), [4])
+        self.assertEqual(libindex.extension_word(".FLAC"), ".flac")
+        self.assertIsNone(libindex.extension_word("flac"))
+        self.assertIsNone(libindex.extension_word(".fla"))
+
 
 class TestSupersampledUpscale(unittest.TestCase):
     def test_aa_sizes(self):

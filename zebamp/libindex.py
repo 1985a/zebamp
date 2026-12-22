@@ -26,6 +26,34 @@ CACHE_VERSION = 4      # bump when FIELDS change: older caches are rebuilt
 CHUNK = 5000
 
 
+# a search word that is one of these («.flac», «.mp3») means the type of
+# file, matched against the end of the file name: as text, «.flac» would also
+# find «DJ.Flacon/…mp3» or a folder called «.flac rips»
+AUDIO_EXTENSIONS = frozenset({
+    "mp3", "mp2", "mp1", "flac", "oga", "ogg", "opus", "wma", "aac", "m4a", "m4b", "mp4",
+    "alac", "wav", "wave", "aif", "aiff", "aifc", "ape", "wv", "tta", "tak", "ofr", "dsf",
+    "dff", "mpc", "ac3", "mka", "webm", "spc", "nsf", "nsfe", "gbs", "vgm", "vgz", "mod",
+    "xm", "it", "s3m", "mid", "midi"})
+
+
+def extension_word(word: str) -> str | None:
+    """«.FLAC» -> «.flac» when the word names an audio file type, else None."""
+    w = word.lower()
+    return w if w.startswith(".") and w[1:] in AUDIO_EXTENSIONS else None
+
+
+def types_table(rows) -> dict[str, set[int]]:
+    """Type of file («.flac») -> rows of that type.  A CUE track
+    («Album.cue/track0001») has no type of its own."""
+    by: dict[str, set[int]] = {}
+    for i, r in enumerate(rows):
+        name = r[0]
+        dot = name.rfind(".")
+        if dot > name.rfind("/"):
+            by.setdefault(name[dot:].lower(), set()).add(i)
+    return by
+
+
 def fold(text: str) -> str:
     """Lower case without accents: "Canción" matches "cancion"."""
     t = unicodedata.normalize("NFKD", text.lower())
@@ -80,7 +108,7 @@ class LibraryIndex(QObject):
                 with open(path, encoding="utf-8") as fh:
                     data = json.load(fh)
                 if data.get("stamp") == stamp and data.get("v") == CACHE_VERSION:
-                    return stamp, data["rows"], data["hay"], False
+                    return stamp, data["rows"], data["hay"], types_table(data["rows"]), False
             except (OSError, ValueError, KeyError):
                 pass
             t = time.monotonic()
@@ -94,7 +122,7 @@ class LibraryIndex(QObject):
                     break
             hay = [_hay(r) for r in rows]     # folding is slow: keep it off the GUI thread
             log.info("library index: %d songs in %.2fs", len(rows), time.monotonic() - t)
-            return stamp, rows, hay, True
+            return stamp, rows, hay, types_table(rows), True
 
         self.player.conn.run_async(job, self._loaded)
 
@@ -102,9 +130,10 @@ class LibraryIndex(QObject):
         self.loading = False
         if not res:
             return
-        stamp, rows, hay, fresh = res
+        stamp, rows, hay, types, fresh = res
         self.rows = rows
         self.hay = hay
+        self._types = (rows, types)
         self.stamp = stamp
         self._last_q = None
         self.ready.emit()
@@ -130,25 +159,46 @@ class LibraryIndex(QObject):
         return bool(self.rows)
 
     # ------------------------------------------------------------- search
+    def _of_types(self, exts: set[str]) -> set[int]:
+        """Rows whose file is of one of these types («.flac»…).  The table
+        type -> rows is made with the index, off the GUI thread (~30 ms for
+        100k songs), so a type search costs nothing."""
+        table = getattr(self, "_types", None)
+        if table is None or table[0] is not self.rows:
+            table = self._types = (self.rows, types_table(self.rows))
+        by = table[1]
+        if len(exts) == 1:
+            return by.get(next(iter(exts)), set())
+        return set().union(*(by.get(e, set()) for e in exts))
+
     def search(self, text: str) -> list[int]:
         words = fold(text).split()
         if not words:
             return []
+        exts = {w for w in words if extension_word(w)}
+        texts = [w for w in words if w not in exts]
         cand = None
         if self._last_q is not None:
             pw, pres = self._last_q
-            # each previous word is still contained in a new word -> narrow
-            if len(words) >= len(pw) and all(p in w for p, w in zip(pw, words)):
+            # each previous word still covers its new word -> narrow.  A type
+            # word only covers itself (its matches are not all of the text
+            # matches of a longer word: «.flac» -> «.flacon»)
+            if len(words) >= len(pw) and all(
+                    (w == p) if extension_word(p) else (p in w) for p, w in zip(pw, words)):
                 cand = pres
         hay = self.hay
+        typed = self._of_types(exts) if exts else None
+
+        def keep(i):
+            return (typed is None or i in typed) and all(w in hay[i] for w in texts)
         if cand is None:
-            # most selective (longest) word first
-            ws = sorted(words, key=len, reverse=True)
-            first, rest = ws[0], ws[1:]
-            res = [i for i, h in enumerate(hay) if first in h]
-            for w in rest:
-                res = [i for i in res if w in hay[i]]
+            if texts:
+                # most selective (longest) word first
+                first = max(texts, key=len)
+                res = [i for i, h in enumerate(hay) if first in h and keep(i)]
+            else:
+                res = sorted(typed)
         else:
-            res = [i for i in cand if all(w in hay[i] for w in words)]
+            res = [i for i in cand if keep(i)]
         self._last_q = (words, res)
         return res

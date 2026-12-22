@@ -170,7 +170,9 @@ Opciones → «Notificar cambio de canción».
 con 107 000 canciones: 0,1–30 ms por tecla). Zebamp guarda un índice en
 memoria (se carga en segundo plano al arrancar, ~1 s, y queda en caché en
 `~/.cache/zebamp`; se renueva cuando cambia la base de datos de MPD). Todas las
-palabras, sin importar tildes, en etiquetas y nombre de archivo. Enter
+palabras, sin importar tildes, en etiquetas y nombre de archivo; una palabra
+como `.flac` o `.mp3` filtra por tipo de archivo (`amor .flac`, o `.mp3 .flac`
+para ver ambos). Enter
 reproduce, Ctrl+Enter a continuación, Insert/Shift+Enter añade a la lista.
 La columna **Calidad** muestra el códec y la calidad real de cada archivo
 (kbps, o bits y frecuencia en los formatos sin pérdida, leídos de su cabecera)
