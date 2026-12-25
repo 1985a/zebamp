@@ -6,6 +6,9 @@ versiones según [PEP 440](https://peps.python.org/pep-0440/).
 ## Sin publicar
 
 ### Nuevo
+- **Detener con fundido** (Shift+V o Ctrl+Shift+V, como en Winamp; también
+  en el menú Reproducción): el volumen baja en 3 s, se detiene y el volumen
+  vuelve a su sitio. MPD no tiene esa orden: lo hace Zebamp.
 - **Calidad en la búsqueda** (Ctrl+F): columna con el códec y la calidad real
   de cada archivo (kbps, bits y frecuencia, leídos de su cabecera) y un punto
   de color: baja, media, alta, sin pérdida o alta resolución. Distingue las

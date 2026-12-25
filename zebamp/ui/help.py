@@ -69,7 +69,9 @@ por socket local).</p>
 <h3>3. Controlar</h3>
 <p>Botones de la ventana principal, o las teclas de Winamp: <kbd>Z</kbd> anterior,
 <kbd>X</kbd> reproducir, <kbd>C</kbd> pausa, <kbd>V</kbd> detener, <kbd>B</kbd> siguiente,
-<kbd>Espacio</kbd> reproducir/pausa. <kbd>Ctrl+V</kbd> (o clic derecho › Reproducción ›
+<kbd>Espacio</kbd> reproducir/pausa. <kbd>Shift+V</kbd> detiene con fundido: el volumen baja en 3 s y vuelve a su sitio
+al parar.
+<kbd>Ctrl+V</kbd> (o clic derecho › Reproducción ›
 <b>Detener después de esta canción</b>) deja terminar la canción y para; lo hace MPD, así que
 vale aunque cierres Zebamp, y se apaga solo al parar. Las teclas multimedia del teclado también funcionan
 (<a href="#escritorio">más</a>).</p>
@@ -622,7 +624,7 @@ posición de las ventanas.</p>
         ("B", "siguiente"), ("Espacio", "reproducir / pausa"),
         ("←/→", "retroceder / avanzar 5 s"), ("↑/↓", "subir / bajar volumen"),
         ("Ctrl+J", "saltar a un tiempo"), ("S", "aleatorio"), ("R", "repetir"),
-        ("Ctrl+V", "detener después de esta canción"),
+        ("Ctrl+V", "detener después de esta canción"), ("Shift+V", "detener con fundido"),
         ("Ctrl+Alt+0…5", "valorar la canción actual"),
         ("Ctrl+Alt+B", "añadir marcador"),
     ]) + "<h3>Abrir y buscar</h3>" + _keys([

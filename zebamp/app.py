@@ -870,6 +870,9 @@ class ZebampApp:
         if ctrl and shift and key == Qt.Key.Key_A:
             self.toggle_art_panel()
             return True
+        if shift and key == Qt.Key.Key_V:       # Winamp's fade-out stop (also Ctrl+Shift+V)
+            self.fade_out_stop()
+            return True
         if ctrl and shift and key == Qt.Key.Key_Y:
             self.show_karaoke()
             return True
@@ -1181,6 +1184,14 @@ class ZebampApp:
         if self.modern is None and getattr(self, "main_panel", None) is not None:
             self.main_panel.set_temp_text({"off": tr("Repetir: no"), "all": tr("Repetir: toda la lista"),
                                            "track": tr("Repetir: esta canción")}[nxt])
+
+    def fade_out_stop(self):
+        """Shift+V: the music fades out in a few seconds, then stops."""
+        pl = self.player
+        if pl.state == "play" and not pl.fading and self.modern is None \
+                and getattr(self, "main_panel", None) is not None:
+            self.main_panel.set_temp_text(tr("Deteniendo con fundido…"))
+        pl.fade_out_stop()
 
     def toggle_stop_after(self):
         """Ctrl+V / right-click menu: stop when this song ends (as Winamp)."""
@@ -1577,6 +1588,7 @@ class ZebampApp:
         self._act(m, tr("Reproducir"), pl.play, "X")
         self._act(m, tr("Pausa"), pl.pause, "C")
         self._act(m, tr("Detener"), pl.stop, "V")
+        self._act(m, tr("Detener con fundido"), self.fade_out_stop, "Shift+V")
         self._act(m, tr("Detener después de esta canción"), self.toggle_stop_after, "Ctrl+V",
                   checked=pl.stop_after)
         self._act(m, tr("Siguiente"), pl.next, "B")

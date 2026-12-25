@@ -169,6 +169,18 @@ class TestClassicUi(unittest.TestCase):
                   armed == (True, "0", "oneshot") and pl.state in ("stop", "pause")
                   and pl.status.get("repeat") == "1" and pl.status.get("single") == "0")
             pl.set_repeat_mode("off")
+            # fade-out stop (Shift+V): the volume falls, MPD stops, volume comes back
+            import zebamp.player as P
+            P.FADE_S = 0.6
+            pl.set_volume(60)
+            pl.play(0)
+            wait(500)
+            QTest.keyClick(app.shell, Qt.Key.Key_V, Qt.KeyboardModifier.ShiftModifier)
+            wait(300)
+            mid = pl.volume
+            wait(900)
+            check("fade-out stop", 0 <= mid < 60 and pl.state == "stop" and pl.volume == 60
+                  and not pl.fading)
             # karaoke: opens, uses the beat tracker while shown, draws the wipe
             from zebamp import lyricsync as S
             song_t = pl.elapsed

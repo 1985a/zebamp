@@ -55,7 +55,9 @@ its local socket).</p>
 <h3>3. Control</h3>
 <p>The buttons of the main window, or Winamp's keys: <kbd>Z</kbd> previous,
 <kbd>X</kbd> play, <kbd>C</kbd> pause, <kbd>V</kbd> stop, <kbd>B</kbd> next,
-<kbd>Space</kbd> play/pause. <kbd>Ctrl+V</kbd> (or right click › Playback ›
+<kbd>Space</kbd> play/pause. <kbd>Shift+V</kbd> fades out and stops: the volume falls in 3 s and is put back once
+stopped.
+<kbd>Ctrl+V</kbd> (or right click › Playback ›
 <b>Stop after current song</b>) lets the song finish and then stops; MPD does it, so it holds
 even if you close Zebamp, and it turns itself off once it stops. The media keys of the keyboard work too
 (<a href="#escritorio">more</a>).</p>
@@ -610,7 +612,7 @@ position of the windows.</p>
         ("B", "next"), ("Space", "play / pause"),
         ("←/→", "back / forward 5 s"), ("↑/↓", "volume up / down"),
         ("Ctrl+J", "jump to a time"), ("S", "shuffle"), ("R", "repeat"),
-        ("Ctrl+V", "stop after current song"),
+        ("Ctrl+V", "stop after current song"), ("Shift+V", "fade out and stop"),
         ("Ctrl+Alt+0…5", "rate the current song"),
         ("Ctrl+Alt+B", "add a bookmark"),
     ]) + "<h3>Open and search</h3>" + _k([

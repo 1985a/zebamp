@@ -12,6 +12,9 @@ from .mpdconn import IdleThread, MpdAddress, MpdConnection
 
 log = logging.getLogger(__name__)
 
+FADE_S = 3.0            # fade-out stop (Shift+V), as Winamp
+FADE_STEP_MS = 50
+
 
 def _f(v, default=0.0) -> float:
     try:
@@ -116,6 +119,13 @@ class Player(QObject):
         self._vol_timer = QTimer(self)
         self._vol_timer.setSingleShot(True)
         self._vol_timer.setInterval(40)
+        # fade-out stop (Shift+V): MPD has no such command, so the volume is
+        # lowered here step by step, then stop, then the volume is put back
+        self._fade = QTimer(self)
+        self._fade.setInterval(FADE_STEP_MS)
+        self._fade.timeout.connect(self._fade_step)
+        self._fade_from = 0
+        self._fade_t0 = 0.0
         self._vol_timer.timeout.connect(self._flush_volume)
 
     # ------------------------------------------------------------ setup
@@ -124,6 +134,7 @@ class Player(QObject):
         self.idle.start()
 
     def shutdown(self):
+        self._fade_cancel()          # never leave MPD at a faded volume
         self.idle.stop()
         self.conn.disconnect_now()
 
@@ -329,6 +340,7 @@ class Player(QObject):
 
     # --------------------------------------------------------- playback
     def play(self, pos: int | None = None):
+        self._fade_cancel()
         if pos is None:
             if self.state == "pause":
                 self.conn.call("pause", 0)
@@ -344,21 +356,75 @@ class Player(QObject):
         self.conn.call("playid", songid)
 
     def pause(self):
+        self._fade_cancel()
         if self.state == "play":
             self.conn.call("pause", 1)
         elif self.state == "pause":
             self.conn.call("pause", 0)
 
     def toggle_play(self):
+        self._fade_cancel()
         if self.state == "play":
             self.conn.call("pause", 1)
         else:
             self.play()
 
     def stop(self):
+        self._fade_cancel()
         self.conn.call("stop")
 
+    @property
+    def fading(self) -> bool:
+        return self._fade.isActive()
+
+    def fade_out_stop(self):
+        """Lower the volume to nothing in FADE_S, stop, and put the volume
+        back (as Winamp's Shift+V).  Pressed again while fading: stop now."""
+        if self._fade.isActive():
+            self._fade_finish()
+            return
+        vol = self.volume
+        if self.state != "play" or vol <= 0:      # paused, or no mixer: plain stop
+            self.stop()
+            return
+        self._fade_from = vol
+        self._fade_t0 = time.monotonic()
+        self._fade.start()
+
+    def _fade_step(self):
+        x = (time.monotonic() - self._fade_t0) / FADE_S
+        if x >= 1.0 or self.state != "play":
+            self._fade_finish()
+            return
+        # a squared curve: the ear hears it as an even fade (a straight line
+        # sounds like nothing happens, then a sudden drop)
+        v = round(self._fade_from * (1.0 - x) ** 2)
+        self.conn.call("setvol", v)
+        self.status["volume"] = str(v)
+        self.volumeChanged.emit()
+
+    def _fade_finish(self):
+        self._fade.stop()
+        self.conn.call("stop")
+        self._fade_restore()
+
+    def _fade_cancel(self):
+        """The user did something else (volume, play, stop): end the fade and
+        give the volume back, without stopping."""
+        if self._fade.isActive():
+            self._fade.stop()
+            self._fade_restore()
+
+    def _fade_restore(self):
+        v = self._fade_from
+        if v > 0:
+            self.conn.call("setvol", v)
+            self.status["volume"] = str(v)
+            self.volumeChanged.emit()
+        self._fade_from = 0
+
     def next(self):
+        self._fade_cancel()
         if self.state == "stop":
             pos = self.current_pos
             if pos + 1 < len(self.queue):
@@ -368,6 +434,7 @@ class Player(QObject):
         self.conn.call("next")
 
     def previous(self):
+        self._fade_cancel()
         if self.state == "stop":
             pos = self.current_pos
             if pos > 0:
@@ -389,6 +456,9 @@ class Player(QObject):
             self.seek(max(0.0, self.elapsed + delta))
 
     def set_volume(self, vol: int):
+        if self._fade.isActive():          # the user takes the volume: no fade
+            self._fade.stop()
+            self._fade_from = 0
         vol = max(0, min(100, int(vol)))
         self._vol_pending = vol
         if not self._vol_timer.isActive():
