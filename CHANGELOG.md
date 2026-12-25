@@ -54,6 +54,11 @@ versiones según [PEP 440](https://peps.python.org/pep-0440/).
   la GPU, Qt), la pila de Python queda en `~/.cache/zebamp/fallos.log`.
 
 ### Corregido
+- Ritmo: la lectura ya no depende del volumen de MPD (a volumen bajo y alto
+  daba tempos distintos), los ritmos con tresillos ya no se leen a 3/4 del
+  tempo (elige entre los picos con una preferencia por tempos habituales:
+  13 de 20 canciones iguales a aubio, antes 9) y el BPM no parpadea a
+  «escuchando»: si no está seguro se muestra atenuado con «≈».
 - Visualizador: al cerrar la captura de PipeWire, un `pw-record` que no
   salía a tiempo quedaba sin recoger; y un resultado tardío podía abrir la
   captura después de cerrar Zebamp.

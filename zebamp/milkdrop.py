@@ -506,7 +506,7 @@ class MilkdropWindow(QWidget):
             if frame.text or frame.next_text:          # no messages over the picture
                 self._karaoke.paint(p, rect, frame, scale=float(cfg["karaoke_scale"]),
                                     color=cfg["karaoke_color"], overlay=True,
-                                    pulse=beat.pulse if cfg["karaoke_beat"] and beat.conf >= 0.4 else 0.0)
+                                    pulse=beat.pulse if cfg["karaoke_beat"] and beat.sure else 0.0)
         if cfg["milkdrop_show_bpm"]:
             paint_bpm(p, rect, beat, max(12, int(rect.height() * 0.03)))
 

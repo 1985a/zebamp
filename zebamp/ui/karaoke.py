@@ -227,11 +227,16 @@ def _mix(a: QColor, b: QColor, t: float) -> QColor:
 
 
 def paint_bpm(p: QPainter, rect: QRectF, beat_state, px: int = 14):
-    """"128 BPM" in the top right corner, with a dot that flashes on the beat."""
-    if beat_state.bpm <= 0 or beat_state.conf < 0.4:
+    """"128 BPM" in the top right corner, with a dot that flashes on the beat.
+
+    The reading stays on screen while the tracker has a tempo: an unsure one
+    is drawn as "≈ 128 BPM" and dimmed, instead of flipping to "listening"
+    each time the confidence wavers (songs with a loose beat hover there)."""
+    sure = beat_state.sure
+    if beat_state.bpm <= 0:
         text = tr("BPM: escuchando…")
     else:
-        text = f"{beat_state.bpm:.0f} BPM"
+        text = f"{beat_state.bpm:.0f} BPM" if sure else f"≈ {beat_state.bpm:.0f} BPM"
     f = QFont()
     f.setPixelSize(px)
     f.setBold(True)
@@ -246,7 +251,7 @@ def paint_bpm(p: QPainter, rect: QRectF, beat_state, px: int = 14):
     stroke = QPainterPathStroker()
     stroke.setWidth(3)
     p.fillPath(stroke.createStroke(path), QColor(0, 0, 0, 180))
-    p.fillPath(path, QColor(255, 255, 255, 230))
+    p.fillPath(path, QColor(255, 255, 255, 230 if sure or beat_state.bpm <= 0 else 150))
     r = px * 0.35
     level = beat_state.pulse if beat_state.bpm > 0 else 0.0
     p.setPen(Qt.PenStyle.NoPen)
@@ -319,7 +324,7 @@ class KaraokeWindow(QWidget):
         beat = self.app.beat.state
         frame = self.model.frame(self.app.player.elapsed)
         self.painter.paint(p, rect, frame, scale=float(cfg["karaoke_scale"]), color=cfg["karaoke_color"],
-                           pulse=beat.pulse if cfg["karaoke_beat"] and beat.conf >= 0.4 else 0.0)
+                           pulse=beat.pulse if cfg["karaoke_beat"] and beat.sure else 0.0)
         if cfg["karaoke_show_bpm"]:
             paint_bpm(p, rect, beat, max(12, int(rect.height() * 0.03)))
         p.end()

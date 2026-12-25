@@ -36,6 +36,27 @@ def drum_track(bpm: float, seconds: float, seed=0, noise=0.02, hats=True, offset
     return np.clip(out, -1, 1), np.array(beats)
 
 
+def triplet_track(bpm: float, seconds: float, seed=0, kick=0.3):
+    """A ride on every triplet and a soft kick on the beat: the music repeats
+    every third of a beat, so the autocorrelation peaks at 2/3 and 4/3 of the
+    beat about as high as at the beat (shuffle, swing, 12/8 feels)."""
+    rng = np.random.default_rng(seed)
+    n = int(seconds * RATE)
+    out = rng.standard_normal(n).astype(np.float32) * 0.02
+    period = 60.0 / bpm
+    t = np.arange(int(0.2 * RATE)) / RATE
+    kick_s = (np.sin(2 * np.pi * 55 * t) * np.exp(-t * 18)).astype(np.float32)
+    ride = np.diff(rng.standard_normal(len(t) + 1)).astype(np.float32) * np.exp(-t * 40) * 0.5
+    k = 0
+    while k * period / 3 < seconds - 0.3:
+        i = int(k * period / 3 * RATE)
+        out[i:i + len(t)] += ride
+        if k % 3 == 0:
+            out[i:i + len(t)] += kick_s * kick
+        k += 1
+    return np.clip(out, -1, 1)
+
+
 def feed_in_bursts(tracker: BeatTracker, samples, burst=1024, on_hop=None):
     """Feed like the visualiser does (MPD writes ~1000 frames at a time)."""
     beats = []
@@ -49,6 +70,39 @@ def feed_in_bursts(tracker: BeatTracker, samples, burst=1024, on_hop=None):
 
 
 class TempoTest(unittest.TestCase):
+    def test_volume_does_not_change_the_reading(self):
+        # MPD's software volume scales the samples: 100 %, 25 % and 5 % must
+        # agree (with a held chord under the drums a fixed log scale read 65)
+        drums, _ = drum_track(98, 14, seed=4)
+        t = np.arange(len(drums)) / RATE
+        chord = 0.3 * np.sin(2 * np.pi * 110 * t) + 0.2 * np.sin(2 * np.pi * 165 * t)
+        samples = np.clip(drums * 0.7 + chord, -1, 1).astype(np.float32)
+        readings = []
+        for gain in (1.0, 0.25, 0.05):
+            tr = BeatTracker(RATE)
+            feed_in_bursts(tr, samples * gain)
+            readings.append(round(tr.state.bpm))
+        self.assertEqual(len(set(readings)), 1, readings)
+        self.assertAlmostEqual(readings[0], 98, delta=2)
+
+    def test_sure_does_not_flicker_around_the_threshold(self):
+        tr = BeatTracker(RATE)
+        st = tr.state
+        st.bpm = 100.0
+        seen = []
+        for conf in (0.2, 0.5, 0.38, 0.42, 0.36, 0.41, 0.25, 0.4):
+            st.conf = conf
+            tr._set_sure()
+            seen.append(st.sure)
+        self.assertEqual(seen, [False, True, True, True, True, True, False, False])
+
+    def test_triplet_feel_is_not_read_as_three_quarters(self):
+        for bpm, kick in ((112, 0.2), (116, 0.4), (120, 0.3)):
+            tr = BeatTracker(RATE)
+            feed_in_bursts(tr, triplet_track(bpm, 16, seed=bpm, kick=kick))
+            self.assertAlmostEqual(tr.state.bpm, bpm, delta=bpm * 0.03,
+                                   msg=f"{bpm} BPM in triplets read as {tr.state.bpm:.1f}")
+
     def check_tempo(self, bpm, seconds=12, **kw):
         tr = BeatTracker(RATE)
         samples, _ = drum_track(bpm, seconds, **kw)

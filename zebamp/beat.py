@@ -40,9 +40,12 @@ import numpy as np
 HOP = 512
 NFFT = 1024
 MIN_BPM, MAX_BPM = 60.0, 200.0     # periods searched
-FOLD_LOW, FOLD_HIGH = 78.0, 160.0  # range the reading is folded into
+PRIOR_BPM, PRIOR_OCTAVES = 120.0, 0.35   # where beats usually are, and how wide
 HISTORY_S = 8.0           # envelope kept for the tempo estimate
 ESTIMATE_EVERY_S = 1.0
+SURE_ON, SURE_OFF = 0.45, 0.3      # `sure` turns on above, off below
+LEVEL_GAIN = 2000.0               # log compression knee, relative to the music's peak level
+LEVEL_FALL = 0.5 ** (1 / (10 * 44100 / 512))   # the level reference halves in ~10 s
 PULSE_DECAY_S = 0.15      # beat_pulse fades out over this time
 ONSET_DECAY_S = 0.10
 
@@ -53,6 +56,7 @@ class BeatState:
 
     bpm: float = 0.0          # 0 = no steady beat found yet
     conf: float = 0.0         # 0..1: how sure the tracker is about a steady beat
+    sure: bool = False        # conf with hysteresis, for displays (no flicker)
     pulse: float = 0.0        # 1 on each beat, fading to 0 in ~0.15 s
     phase: float = 0.0        # 0 on the beat → 1 just before the next
     count: int = 0            # beats since the tracker started
@@ -68,6 +72,7 @@ class BeatTracker:
         self.rate = int(rate) or 44100
         self.env_rate = self.rate / HOP                    # envelope samples per second
         self._window = np.hanning(NFFT).astype(np.float32)
+        self._level = 0.0          # loudest recent spectrum bin: the volume reference
         freqs = np.fft.rfftfreq(NFFT, 1.0 / self.rate)
         self._bands = {
             "kick": (freqs >= 30) & (freqs < 150),
@@ -105,7 +110,15 @@ class BeatTracker:
             return
         frames = np.lib.stride_tricks.sliding_window_view(data, NFFT)[::HOP][:n_hops]
         self._tail = data[n_hops * HOP:]
-        mags = np.log1p(100.0 * np.abs(np.fft.rfft(frames * self._window, axis=1)))
+        raw = np.abs(np.fft.rfft(frames * self._window, axis=1))
+        # Compress relative to the music's own level, not to full scale: MPD's
+        # software volume scales the samples, and with a fixed scale a quiet
+        # volume reads a different (often octave) tempo than a loud one.
+        peaks = raw.max(axis=1)
+        mags = np.empty_like(raw)
+        for i, (row, peak) in enumerate(zip(raw, peaks, strict=True)):
+            self._level = max(float(peak), self._level * LEVEL_FALL)
+            mags[i] = np.log1p(LEVEL_GAIN * row / max(self._level, 1e-9))
         for mag in mags:
             self._hop(mag)
 
@@ -127,6 +140,7 @@ class BeatTracker:
         if self._since_estimate >= ESTIMATE_EVERY_S * self.env_rate:
             self._since_estimate = 0
             self._estimate()
+            self._set_sure()
         self._tick()
 
     def _push_env(self, value: float):
@@ -184,9 +198,7 @@ class BeatTracker:
         lo = int(self.env_rate * 60.0 / MAX_BPM)
         hi = min(n // 2 - 2, int(math.ceil(self.env_rate * 60.0 / MIN_BPM)))
         lags = np.arange(lo, hi + 1)
-        best = float(lags[int(np.argmax(acf[lags]))])
-        lag = self._fold(acf, best)
-        lag, height = self._refine(acf, lag)
+        lag, height = self._refine(acf, self._pick(acf, lags))
         bpm = self.env_rate * 60.0 / lag
         conf = float(np.clip(height / 0.35, 0.0, 1.0))
         if conf < 0.15:
@@ -198,30 +210,22 @@ class BeatTracker:
         self._accept(bpm, conf, clearly_better=height > 1.15 * current)
         self._align_phase()
 
-    def _fold(self, acf: np.ndarray, lag: float) -> float:
-        """Move the period by octaves into FOLD_LOW..FOLD_HIGH BPM while the
-        other octave still shows a pulse in the autocorrelation."""
-        def bpm(x):
-            return self.env_rate * 60.0 / x
+    def _pick(self, acf: np.ndarray, lags: np.ndarray) -> float:
+        """The beat period among the autocorrelation's peaks.
 
-        def pulse(x):
-            i = int(round(x))
-            return 2 <= i < len(acf) - 2 and acf[i - 2:i + 3].max() > 0.15
-
-        def height(x):
-            i = int(round(x))
-            return acf[max(0, i - 2):i + 3].max() if 2 <= i < len(acf) - 2 else 0.0
-
-        for _ in range(3):
-            if bpm(lag) < FOLD_LOW and pulse(lag / 2):
-                lag /= 2
-            elif bpm(lag) >= FOLD_HIGH and pulse(lag * 2):
-                lag *= 2
-            elif bpm(lag) * 2 < FOLD_HIGH and pulse(lag / 2) and height(lag / 2) >= 0.4 * height(lag):
-                lag /= 2          # ~80 BPM read off a kick+snare pattern of a ~160 BPM song
-            else:
-                break
-        return lag
+        Music repeats at many periods at once: the bar, the beat, its halves
+        and, with a swing or triplet feel, its thirds, so the highest peak is
+        often 3/2, 3/4 or 2x the beat.  Each peak is weighed by how usual its
+        tempo is (a log-normal prior around PRIOR_BPM), as standard trackers
+        do; plain octave folding cannot fix a 3:4 reading."""
+        a = acf[lags]
+        peak = (a[1:-1] >= a[:-2]) & (a[1:-1] >= a[2:]) & (a[1:-1] > 0.1)
+        cand = lags[1:-1][peak]
+        if len(cand) == 0:
+            return float(lags[int(np.argmax(a))])
+        bpm = self.env_rate * 60.0 / cand
+        prior = np.exp(-0.5 * (np.log2(bpm / PRIOR_BPM) / PRIOR_OCTAVES) ** 2)
+        return float(cand[int(np.argmax(acf[cand] * prior))])
 
     @staticmethod
     def _refine(acf: np.ndarray, lag: float) -> tuple[float, float]:
@@ -233,6 +237,10 @@ class BeatTracker:
         denom = a - 2 * b + c
         frac = 0.5 * (a - c) / denom if denom < 0 else 0.0
         return i + max(-0.5, min(0.5, frac)), float(b)
+
+    def _set_sure(self):
+        s = self.state
+        s.sure = s.bpm > 0 and (s.conf >= SURE_ON or (s.sure and s.conf >= SURE_OFF))
 
     def _decay_confidence(self):
         s = self.state
