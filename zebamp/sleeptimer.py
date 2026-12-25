@@ -147,4 +147,4 @@ class SleepTimer(QObject):
     def _arm_oneshot(self, on: bool):
         if on != self._oneshot:
             self._oneshot = on
-            self.player.conn.call("single", "oneshot" if on else 0)
+            self.player.set_stop_after(on)

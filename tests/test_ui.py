@@ -122,6 +122,75 @@ class TestClassicUi(unittest.TestCase):
             gc.collect()
             wait(600)
             check("file info window alive", any(w.isVisible() for w in getattr(app, "_windows", [])))
+            # repeat: off → whole list → this song → off, said in the title display
+            pl.set_repeat_mode("off")
+            wait()
+            seen = []
+            for _ in range(3):
+                app.toggle_repeat()
+                wait(400)
+                seen.append((pl.repeat, pl.single, app.main_panel.marquee.override))
+            check("repeat cycles through MPD's modes",
+                  [(r, s) for r, s, _t in seen] == [(True, False), (True, True), (False, False)])
+            check("repeat mode is announced", [t for _r, _s, t in seen] == [
+                "Repetir: toda la lista", "Repetir: esta canción", "Repetir: no"])
+            # stop after the current song: MPD's single oneshot, on and off
+            app.toggle_stop_after()
+            wait(400)
+            on = (pl.stop_after, app.main_panel.marquee.override)
+            check("stop after is shown in the title",
+                  app.main_panel.marquee.text.endswith("[se detiene al terminar]"))
+            mmenu = app.build_main_menu()
+            check("stop after is in the right-click menu", any(
+                a.text() == "Detener después de esta canción" and a.isChecked() for a in mmenu.actions()))
+            mmenu.deleteLater()
+            pmenu = app.build_playback_menu(None)
+            menu_on = any(a.text().startswith("Detener después") and a.isChecked()
+                          for a in pmenu.actions())
+            pmenu.deleteLater()
+            app.toggle_stop_after()
+            wait(400)
+            check("stop after current song", on == (True, "Detener después de esta canción")
+                  and menu_on and not pl.stop_after and pl.status.get("single") == "0")
+            # stop after with "repeat the whole list" on: MPD must not replay the
+            # song (single+repeat), and repeat comes back once it has stopped
+            pl.set_repeat_mode("all")
+            subprocess.run(["mpc", "-h", f"{self.tmp}/sock", "-q", "play", "1"])
+            wait(400)
+            app.toggle_stop_after()
+            wait(400)
+            armed = (pl.repeat, pl.status.get("repeat"), pl.status.get("single"))
+            for _ in range(60):                       # the test songs last 4 s
+                wait(200)
+                if pl.state != "play":          # MPD pauses on the next song
+                    break
+            wait(400)
+            check("stop after with repeat on stops and gives repeat back",
+                  armed == (True, "0", "oneshot") and pl.state in ("stop", "pause")
+                  and pl.status.get("repeat") == "1" and pl.status.get("single") == "0")
+            pl.set_repeat_mode("off")
+            # karaoke: opens, uses the beat tracker while shown, draws the wipe
+            from zebamp import lyricsync as S
+            song_t = pl.elapsed
+            # lyrics given beforehand: no lookup on lrclib.net from the tests
+            app.karaoke_model().state = S.LyricsState(
+                uri=(pl.song or {}).get("file"),
+                lyrics=S.Lyrics(lines=[(song_t - 1.0, "Una línea de prueba"), (song_t + 30, "la siguiente")],
+                                synced=True))
+            app.show_karaoke()
+            wait()
+            kw = app._karaoke
+            check("karaoke open", kw.isVisible())
+            check("karaoke wants the beat tracker", kw in app.beat._users)
+            kw.resize(640, 360)
+            img = kw.grab().toImage()
+            colors = {img.pixel(x, y) for x in range(0, 640, 4) for y in range(150, 210, 3)}
+            check("karaoke draws sung and unsung colours", len(colors) > 5)
+            kw.model.nudge(0.5)
+            check("karaoke nudge shifts the timing", kw.model.state.timing.offset == -0.5)
+            kw.close()
+            wait()
+            check("karaoke releases the beat tracker", kw not in app.beat._users)
         finally:
             pl.stop()
             wait()

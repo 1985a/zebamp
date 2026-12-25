@@ -383,6 +383,7 @@ class PipeWireCapture(FifoReader):
             except Exception:
                 try:
                     self.proc.kill()
+                    self.proc.wait(timeout=1)     # reap it: no zombie left behind
                 except Exception:
                     pass
             try:
@@ -408,6 +409,17 @@ class Analyzer:
         self.peak_vel = np.zeros(width, dtype=np.float32)
         self.window = np.hanning(1024).astype(np.float32)
         self._edges = self._make_edges(width)
+        # Column i takes the max of FFT bins [start_i, stop_i).  Ranges of
+        # neighbouring columns overlap at low frequencies, so they cannot be
+        # one np.maximum.reduceat pass; instead gather every bin of every
+        # column into one padded table and reduce it with a single max().
+        starts = self._edges[:-1].astype(int)
+        stops = np.maximum(starts + 1, np.ceil(self._edges[1:]).astype(int))
+        span = int((stops - starts).max())
+        idx = starts[:, None] + np.arange(span)[None, :]
+        self._bin_idx = np.minimum(idx, stops[:, None] - 1)    # repeats the last bin: max unchanged
+        self._tilt = np.geomspace(1.0, 7.0, width).astype(np.float32)
+        self._scope_idx = np.linspace(0, 575, width).astype(int)
         self.scope = np.zeros(width, dtype=np.float32)
 
     @staticmethod
@@ -428,15 +440,9 @@ class Analyzer:
         if len(x) < 1024:
             x = np.pad(x, (1024 - len(x), 0))
         spec = np.abs(np.fft.rfft(x * self.window))[:512]
-        e = self._edges
-        vals = np.empty(self.width, dtype=np.float32)
-        for i in range(self.width):
-            a = int(e[i])
-            b = max(a + 1, int(np.ceil(e[i + 1])))
-            vals[i] = spec[a:b].max()
+        vals = spec[self._bin_idx].max(axis=1)
         # dB scale -> 0..16 rows; slight high-frequency tilt like Winamp.
-        tilt = np.geomspace(1.0, 7.0, self.width).astype(np.float32)
-        db = 20 * np.log10(vals * tilt + 1e-9)
+        db = 20 * np.log10(vals * self._tilt + 1e-9)
         h = np.clip((db - 4.0) / 2.4, 0, self.height)
         if thick:
             n = self.width // 4 * 4
@@ -457,7 +463,8 @@ class Analyzer:
                               np.maximum(self.bars, self.peaks - self.peak_vel))
         # oscilloscope: 75 points spread over ~ 11 ms
         seg = samples[-576:]
-        idx = np.linspace(0, len(seg) - 1, self.width).astype(int)
+        idx = self._scope_idx if len(seg) == 576 else \
+            np.linspace(0, len(seg) - 1, self.width).astype(int)
         self.scope = np.clip(seg[idx] * 2.2, -1.0, 1.0)
 
     def decay(self, falloff_idx=2):
@@ -706,3 +713,87 @@ class Visualizer(QObject):
         self.timer.stop()
         if self.reader is not None:
             self.reader.close()
+            # forgotten, so a late result of the shared-fifo check (or the
+            # beat service) cannot open a capture again after shutdown
+            self.reader = None
+
+
+class BeatService(QObject):
+    """Runs a :class:`~zebamp.beat.BeatTracker` on the visualiser's audio, but
+    only while some window uses it (karaoke, MilkDrop): `want(owner)` /
+    `release(owner)`.  The tracker starts over with every song."""
+
+    def __init__(self, vis: Visualizer, player, parent=None):
+        super().__init__(parent)
+        self.vis = vis
+        self.player = player
+        self.tracker = None
+        self._users: set = set()
+        self._reader = None
+        # the visualiser may swap readers (fifo ⇄ PipeWire): re-attach to the new one
+        self._check = QTimer(self)
+        self._check.setInterval(500)
+        self._check.timeout.connect(self._attach)
+        player.songChanged.connect(self._new_song)
+
+    @property
+    def state(self):
+        from .beat import BeatState
+        return self.tracker.state if self.tracker is not None else BeatState()
+
+    def want(self, owner):
+        if owner in self._users:
+            return
+        self._users.add(owner)
+        if len(self._users) == 1:
+            self._attach()
+            self._check.start()
+
+    def release(self, owner):
+        self._users.discard(owner)
+        if not self._users:
+            self._check.stop()
+            self._detach()
+            self.tracker = None
+
+    def _attach(self):
+        r = self.vis.reader
+        if r is self._reader and r is not None and self._feed in r.extra:
+            return
+        self._detach()
+        if r is None:
+            return
+        from .beat import BeatTracker
+        if self.tracker is None or self.tracker.rate != r.rate:
+            self.tracker = BeatTracker(r.rate)
+        r.extra.append(self._feed)
+        self._reader = r
+        self.vis._on_state()          # an extra consumer keeps the audio flowing
+
+    def _detach(self):
+        r = self._reader
+        if r is not None and self._feed in r.extra:
+            r.extra.remove(self._feed)
+        self._reader = None
+
+    def pump(self):
+        """Called by users once per frame: if the visualiser is not reading
+        the audio (analyser off, Zebamp hidden), read it here."""
+        r = self._reader
+        if r is not None and r is self.vis.reader and self.player.state == "play" \
+                and not self.vis.timer.isActive():
+            r.open()
+            r.poll()
+
+    def _feed(self, samples):
+        if self.tracker is not None:
+            self.tracker.feed(samples)
+
+    def _new_song(self):
+        # songChanged also fires when only the queue position changes
+        song = self.player.song or {}
+        key = (song.get("file"), song.get("title"))
+        if key != getattr(self, "_song_key", None):
+            self._song_key = key
+            if self.tracker is not None:
+                self.tracker.reset()

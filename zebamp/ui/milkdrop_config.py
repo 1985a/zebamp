@@ -19,8 +19,8 @@ def count_presets(folder: str) -> int:
 
 
 class MilkdropConfig(QDialog):
-    QUALITIES = [("low", tr("Baja (más ligera)")), ("medium", tr("Media")), ("high", tr("Alta")),
-                 ("custom", tr("Personalizada"))]
+    QUALITIES = [("auto", tr("Automática (se adapta al equipo)")), ("low", tr("Baja (más ligera)")),
+                 ("medium", tr("Media")), ("high", tr("Alta")), ("custom", tr("Personalizada"))]
 
     def __init__(self, app):
         super().__init__(None)
@@ -58,6 +58,9 @@ class MilkdropConfig(QDialog):
         self.duration.setSuffix(" s")
         self.duration.setValue(int(cfg["milkdrop_duration"]))
         f.addRow(tr("Cambiar de preset cada:"), self.duration)
+        self.beat_sync = QCheckBox(tr("Esperar a un golpe de la música para cambiar (ritmo detectado)"))
+        self.beat_sync.setChecked(bool(cfg["milkdrop_beat_sync"]))
+        f.addRow(self.beat_sync)
         self.smooth = QSpinBox()
         self.smooth.setRange(0, 30)
         self.smooth.setSuffix(" s")
@@ -88,7 +91,7 @@ class MilkdropConfig(QDialog):
         for k, label in self.QUALITIES:
             self.quality.addItem(label, k)
         self.quality.setCurrentIndex([k for k, _ in self.QUALITIES].index(cfg["milkdrop_quality"])
-                                     if cfg["milkdrop_quality"] in [k for k, _ in self.QUALITIES] else 1)
+                                     if cfg["milkdrop_quality"] in [k for k, _ in self.QUALITIES] else 0)
         self.quality.currentIndexChanged.connect(self._quality_changed)
         f.addRow(tr("Calidad:"), self.quality)
         self.mesh_x = QSpinBox()
@@ -190,6 +193,7 @@ class MilkdropConfig(QDialog):
             "milkdrop_fps": self.fps.value(), "milkdrop_beat": round(self.beat.value(), 2),
             "milkdrop_aspect": self.aspect.isChecked(), "milkdrop_title": self.title.isChecked(),
             "milkdrop_fullscreen": self.fullscreen.isChecked(),
+            "milkdrop_beat_sync": self.beat_sync.isChecked(),
         }
         # settings projectM only reads when it starts
         restart_keys = {"milkdrop_presets", "milkdrop_smooth", "milkdrop_hardcut", "milkdrop_hardcut_min",
@@ -205,9 +209,11 @@ class MilkdropConfig(QDialog):
         if changed & restart_keys and md.isVisible():
             self.app.restart_milkdrop()
             return
+        if "milkdrop_beat_sync" in changed:
+            md.apply_beat_sync()
         if "milkdrop_duration" in changed:
             md.set_duration(new["milkdrop_duration"])
         if "milkdrop_shuffle" in changed and md.pm:
-            md.lib.zpm_shuffle(md.pm, 1 if new["milkdrop_shuffle"] else 0)
+            md.gl.zpm_shuffle(md.pm, 1 if new["milkdrop_shuffle"] else 0)
         if "milkdrop_fps" in changed and md.isVisible():
             md.start()

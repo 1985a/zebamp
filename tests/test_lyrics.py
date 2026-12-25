@@ -192,5 +192,55 @@ class FindTest(unittest.TestCase):
         self.assertEqual(lyr.lines[0][1], "ok")
 
 
+class KaraokeTest(unittest.TestCase):
+    ENHANCED = ("[00:10.00]<00:10.00>Hola <00:11.00>mundo <00:12.00>bonito\n"
+                "[00:20.00]Sin palabras\n")
+
+    def test_word_stamps_are_kept(self):
+        lines, _length, words = S.parse_lrc_words(self.ENHANCED)
+        self.assertEqual(lines[0], (10.0, "Hola mundo bonito"))
+        self.assertEqual(words[0], [(0, 10.0), (5, 11.0), (11, 12.0)])
+        self.assertIsNone(words[1])
+
+    def test_old_parser_unchanged(self):
+        lines, _ = S.parse_lrc(LRC)
+        self.assertIn((20.5, "Segunda con palabras"), lines)
+
+    def test_word_offsets_survive_the_lrc_offset_tag(self):
+        _lines, _l, words = S.parse_lrc_words("[offset:+1000]\n[00:10.00]<00:10.00>a <00:10.50>b")
+        self.assertEqual(words[0], [(0, 9.0), (2, 9.5)])
+
+    def test_wipe_follows_word_times(self):
+        lyr = F._from_text(self.ENHANCED + "[00:21.00]x\n[00:22.00]y\n", "test")
+        self.assertIsNotNone(lyr.words)
+        text = lyr.lines[0][1]
+        self.assertEqual(S.line_progress(lyr, 0, 9.0), 0.0)
+        self.assertAlmostEqual(S.line_progress(lyr, 0, 11.0), 5 / len(text))     # «mundo» starts
+        self.assertAlmostEqual(S.line_progress(lyr, 0, 11.5), 8 / len(text))     # halfway through it
+        self.assertEqual(S.line_progress(lyr, 0, 19.0), 1.0)
+
+    def test_wipe_without_word_times_uses_singing_pace(self):
+        lyr = S.Lyrics(lines=[(10.0, "x" * 26), (30.0, "next")], synced=True)
+        # 26 characters at 13/s + 0.3 s = 2.3 s, not the 20 s until the next line
+        self.assertAlmostEqual(S.line_progress(lyr, 0, 10.0 + 1.15), 0.5, places=2)
+        self.assertEqual(S.line_progress(lyr, 0, 13.0), 1.0)
+
+    def test_wipe_finishes_before_a_close_next_line(self):
+        lyr = S.Lyrics(lines=[(10.0, "x" * 100), (12.0, "next")], synced=True)
+        self.assertEqual(S.line_progress(lyr, 0, 11.9), 1.0)
+
+    def test_state_uses_timing_and_lead(self):
+        st = S.LyricsState(lyrics=S.Lyrics(lines=[(10.0, "abc"), (20.0, "def")], synced=True))
+        st.timing.offset = 5.0                   # lyrics 5 s ahead of the song
+        idx, frac = st.karaoke_at(5.0)
+        self.assertEqual((idx, frac), (0, 0.0))
+        self.assertEqual(st.karaoke_at(4.5)[0], -1)
+        self.assertEqual(st.karaoke_at(16.0)[0], 1)
+
+    def test_unsynced_lyrics_have_no_karaoke(self):
+        st = S.LyricsState(lyrics=S.Lyrics(lines=[(None, "a")]))
+        self.assertEqual(st.karaoke_at(3.0), (-1, 0.0))
+
+
 if __name__ == "__main__":
     unittest.main()

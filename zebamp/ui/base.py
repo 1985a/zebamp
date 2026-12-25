@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from PySide6.QtCore import QPoint, QRect, Qt, Signal
-from PySide6.QtGui import (QFont, QPainter, QPixmap)
+from PySide6.QtGui import (QColor, QFont, QPainter, QPixmap)
 from PySide6.QtWidgets import QWidget
 
 from ..skin.classic import ClassicSkin
@@ -174,6 +174,58 @@ class Toggle(Button):
             pm = nd if self.pressed else n
         if pm is not None and not pm.isNull():
             p.drawPixmap(self.rect.topLeft(), pm)
+
+
+def draw_badge(p, rect: QRect, pixels, color: QColor):
+    """A tiny glyph (3x5 skin pixels) on a dark box at the top right corner
+    of a button, like a superscript: drawn in skin pixels so it stays as
+    crisp as the sprites at any zoom."""
+    x, y = rect.right() - 3, rect.top() + 1
+    p.fillRect(QRect(x - 1, y - 1, 5, 7), QColor(0, 0, 0, 210))
+    for dx, dy in pixels:
+        p.fillRect(QRect(x + dx, y + dy, 1, 1), color)
+
+
+class BadgeButton(Button):
+    """A button that shows a badge while `badge()` is true (the stop button
+    while MPD will stop after the current song)."""
+
+    # a 3x3 filled square, the stop symbol, centred in the 3x5 badge
+    SQUARE = tuple((dx, dy) for dx in range(3) for dy in range(1, 4))
+
+    def __init__(self, rect, sprites, *, badge: Callable[[], bool],
+                 color: Callable[[], QColor], **kw):
+        super().__init__(rect, sprites, **kw)
+        self.badge = badge
+        self.color = color
+
+    def paint(self, p):
+        super().paint(p)
+        if self.badge():
+            draw_badge(p, self.rect, self.SQUARE, self.color())
+
+
+class RepeatToggle(Toggle):
+    """The repeat button, plus a small "1" when MPD's single mode is on.
+
+    MPD has two switches: repeat (start the list over) and single (only this
+    song).  Lit without the badge: repeat the whole list.  Lit with the "1":
+    repeat this song forever.  Unlit with the "1": play this song and stop.
+    Skins only draw lit/unlit, so the badge tells the modes apart."""
+
+    # a 3x5 pixel "1", drawn in skin pixels so it is as crisp as the sprites
+    DIGIT = ((1, 0), (0, 1), (1, 1), (1, 2), (1, 3), (0, 4), (1, 4), (2, 4))
+
+    def __init__(self, rect, sprites, *, single: Callable[[], bool],
+                 color: Callable[[], QColor], **kw):
+        super().__init__(rect, sprites, **kw)
+        self.single = single
+        self.color = color
+
+    def paint(self, p):
+        super().paint(p)
+        if self.single():
+            draw_badge(p, self.rect, self.DIGIT, self.color())
 
 
 class Slider(Control):

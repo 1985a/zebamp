@@ -18,7 +18,7 @@ import os
 import time
 from urllib.parse import urlencode
 
-from .lyricsync import Lyrics, choose_candidate, looks_synced, parse_lrc, song_query
+from .lyricsync import Lyrics, choose_candidate, looks_synced, parse_lrc_words, song_query
 from .threads import http_json
 from .i18n import tr
 
@@ -35,9 +35,10 @@ class LyricsUnavailable(Exception):
 
 def _from_text(text: str, source: str, duration: float | None = None) -> Lyrics:
     if looks_synced(text):
-        lines, length = parse_lrc(text)
+        lines, length, words = parse_lrc_words(text)
         return Lyrics(lines=[(t, x or "♪") for t, x in lines], synced=True,
-                      duration=duration or length, source=source)
+                      duration=duration or length, source=source,
+                      words=words if any(words) else None)
     plain = [x.rstrip() for x in (text or "").strip().splitlines()]
     return Lyrics(lines=[(None, x) for x in plain], source=source, duration=duration)
 

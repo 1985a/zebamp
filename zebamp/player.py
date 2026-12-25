@@ -97,6 +97,9 @@ class Player(QObject):
         self.idle = IdleThread(addr)
         self.idle.changed.connect(self._on_idle)
         self.status: dict = {}
+        # "stop after this song" with repeat on: MPD's single+repeat would play
+        # the song again, so repeat is set aside in MPD and put back after
+        self._repeat_held = False
         self.song: dict = {}
         self.queue: list[dict] = []
         self._pl_version = None
@@ -209,6 +212,13 @@ class Player(QObject):
             return
         old = self.status
         self.status = st
+        if self._repeat_held and st.get("single") != "oneshot":
+            # MPD stopped after the song (it resets single), or someone turned
+            # it off: give repeat back
+            self._repeat_held = False
+            if st.get("repeat") != "1":
+                self.conn.call("repeat", 1)
+                st["repeat"] = "1"
         self._elapsed = _f(st.get("elapsed"))
         self._elapsed_ts = time.monotonic()
         upd = "updating_db" in st
@@ -295,11 +305,19 @@ class Player(QObject):
 
     @property
     def repeat(self) -> bool:
-        return self.status.get("repeat") == "1"
+        """The user's repeat choice; it stays on while it is set aside for
+        "stop after this song"."""
+        return self.status.get("repeat") == "1" or self._repeat_held
 
     @property
     def single(self) -> bool:
         return self.status.get("single") == "1"
+
+    @property
+    def stop_after(self) -> bool:
+        """MPD stops when the current song ends (single "oneshot"); it turns
+        itself off once that happens."""
+        return self.status.get("single") == "oneshot"
 
     @property
     def consume(self) -> bool:
@@ -391,13 +409,36 @@ class Player(QObject):
     def toggle_repeat(self):
         """off -> all -> track -> off (MPD single+repeat repeats a track)."""
         if not self.repeat:
-            self.conn.batch([("repeat", 1), ("single", 0)])
+            self.set_repeat_mode("all")
         elif not self.single:
-            self.conn.batch([("single", 1)])
+            self.set_repeat_mode("track")
         else:
-            self.conn.batch([("repeat", 0), ("single", 0)])
+            self.set_repeat_mode("off")
+
+    def toggle_stop_after(self):
+        self.set_stop_after(not self.stop_after)
+
+    def set_stop_after(self, on: bool):
+        """Stop when the current song ends (MPD's single "oneshot", which
+        turns itself off then).  MPD reads single+repeat as "play this song
+        again", so a repeat that is on is turned off in MPD meanwhile and
+        put back once the song stops (see `_refresh_status`).  It replaces
+        "repeat this song", which uses the same switch."""
+        if on:
+            if self.status.get("repeat") == "1":
+                self._repeat_held = True
+                self.conn.batch([("repeat", 0), ("single", "oneshot")])
+            else:
+                self.conn.call("single", "oneshot")
+        else:
+            cmds = [("single", 0)]
+            if self._repeat_held:
+                self._repeat_held = False
+                cmds.append(("repeat", 1))
+            self.conn.batch(cmds)
 
     def set_repeat_mode(self, mode: str):
+        self._repeat_held = False        # an explicit choice replaces the held one
         if mode == "off":
             self.conn.batch([("repeat", 0), ("single", 0)])
         elif mode == "all":

@@ -1004,7 +1004,8 @@ class SkinBrowser(QDialog):
 # --------------------------------------------------------- preferences
 class PreferencesDialog(QDialog):
     def __init__(self, app):
-        super().__init__(None)
+        # with a parent the compositor floats it (a new tiled window otherwise)
+        super().__init__(app.dialog_parent())
         _style(self, app)
         self.app = app
         cfg = app.cfg

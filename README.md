@@ -127,10 +127,18 @@ el audio del stream de MPD en PipeWire (`pw-record`). Usa la paleta
 **MilkDrop** (Ctrl+Shift+K, o el botón de visualización de los skins
 modernos): visualizaciones MilkDrop con **projectM** (paquete `projectm`, sus
 ~4200 presets). Espacio/N siguiente, H corte brusco, Retroceso anterior,
-L elegir preset (con búsqueda), K bloquear, R aleatorio, Enter/doble clic
-pantalla completa, clic derecho para calidad, fps y duración. Un pequeño
-puente C++ (`zebamp/native/pmshim.cpp`) se compila solo la primera vez
-(necesita `g++`).
+L elegir preset (con búsqueda), K bloquear, R aleatorio, Y karaoke encima,
+M BPM, Enter/doble clic pantalla completa, clic derecho para calidad, fps y
+duración. La calidad **automática** ajusta sola la resolución (y, si hace
+falta, los fps) a lo que aguante el equipo, y el cambio de preset puede
+esperar a un golpe de la música. Un pequeño puente C++
+(`zebamp/native/pmshim.cpp`) se compila solo la primera vez (necesita `g++`).
+
+**Karaoke y BPM** (Ctrl+Shift+Y): la línea que se canta en grande, con un
+barrido de color que sigue a la voz (palabra a palabra si la letra LRC trae
+tiempos por palabra) y la siguiente debajo; también sobre MilkDrop. Zebamp
+detecta el tempo (BPM) de lo que suena escuchando los golpes de bombo, caja y
+platillos.
 
 **Integración con el escritorio**: MPRIS (teclas multimedia, `playerctl`,
 waybar…), icono en la bandeja (clic: mostrar/ocultar, botón central:
@@ -327,6 +335,7 @@ aparece dentro de Bento/Big Bento y en la ventana «Media Library»; sus título
 | Ctrl+T | tiempo restante | Ctrl+Q | salir |
 | Ctrl+Shift+L | letras | F1 | ayuda |
 | Ctrl+Shift+A | carátula | Alt+Q | calidad del audio |
+| Ctrl+Shift+Y | karaoke | | |
 
 En la lista: flechas/RePág/AvPág/Inicio/Fin (Shift amplía), Enter reproduce,
 Supr quita, Shift+Supr recorta, Ctrl+Supr vacía, Ctrl+A / Ctrl+I seleccionan,
@@ -380,10 +389,11 @@ audio itself: MPD does, and Zebamp is its remote control.
 * Free-floating skin windows that snap together, on Wayland (sway; Hyprland
   experimental).
 * 10-band equalizer as a PipeWire filter, spectrum analyzer, oscilloscope and
-  MilkDrop (projectM).
+  MilkDrop (projectM) with automatic quality for any computer.
 * Instant search over 100 000+ songs, media library, smart lists by rules,
   ratings and play counts kept in MPD stickers.
-* Synced lyrics, album art window, Internet radio, bookmarks, tag editor.
+* Synced lyrics with a karaoke mode, tempo (BPM) detection, album art window,
+  Internet radio, bookmarks, tag editor.
 * Scrobbling to ListenBrainz and Last.fm, MPRIS, tray icon, notifications,
   sleep timer, several MPD servers.
 

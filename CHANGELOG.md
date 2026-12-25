@@ -16,9 +16,53 @@ versiones según [PEP 440](https://peps.python.org/pep-0440/).
   (antes era texto: `.flac` también encontraba MP3 de carpetas como
   `DJ.Flacon`).
 
+- **Karaoke** (Ctrl+Shift+Y, o la tecla Y sobre MilkDrop): la línea que se
+  canta en grande con un barrido de color que sigue a la voz, y la siguiente
+  debajo. Usa los tiempos por palabra de las letras LRC «mejoradas»
+  (`<mm:ss.xx>`), que antes se descartaban; sin ellos avanza al ritmo del
+  canto. ←/→ corrigen el desfase y se guarda por canción.
+- **Detección del tempo (BPM)**, de los golpes (bombo, caja, platillos) y de
+  la fase del compás, con el audio que ya usa el visualizador. Se muestra en
+  el karaoke y en MilkDrop (tecla M). Solo trabaja mientras algo lo usa.
+- MilkDrop: **cambiar de preset al ritmo**. Cumplido el tiempo, el cambio
+  espera al primer golpe de un grupo de cuatro.
+- **Detener después de esta canción** (Ctrl+V, como en Winamp, o clic
+  derecho): usa el modo *single oneshot* de MPD. Se ve con un cuadradito en
+  el botón de detener, «[se detiene al terminar]» en el título y una marca en
+  la lista. Con Repetir encendido también para (MPD repetiría la canción): el
+  repetir se aparta y vuelve solo al detenerse.
+- **Indicador de repetición**: un «1» en la esquina del botón de repetir de
+  los skins clásicos cuando MPD repite solo la canción (modo *single*); sin
+  él, se repite toda la lista. Al pulsar R o el botón, el título dice el modo.
+- MilkDrop: calidad **Automática** (la nueva opción por defecto). Mide cada
+  fotograma y ajusta la resolución, y si no basta los fps, para que vaya
+  fluido en cualquier equipo.
+
 ### Cambiado
 - La curva del ecualizador es una línea suave en los skins HD (y con el
   suavizado Scale2x o el skin vectorial) en lugar de escalones de 1×.
+- MilkDrop lee cada fotograma de la GPU sin esperarla (dos búferes PBO): la GPU
+  dibuja el siguiente mientras se copia el anterior. En un equipo rápido la
+  copia tarda entre un 25 % y un 60 % menos; en uno lento, además, la CPU ya
+  no se queda parada esperando a la GPU.
+- El analizador de espectro calcula sus columnas de una vez con numpy:
+  ~220 → ~80 µs por fotograma, con el mismo resultado.
+
+- La ventana de Preferencias se abre flotante (es un diálogo de la ventana
+  principal); antes sway la colocaba en mosaico como una ventana más.
+- Si Zebamp se cierra por un fallo en código nativo (projectM, el driver de
+  la GPU, Qt), la pila de Python queda en `~/.cache/zebamp/fallos.log`.
+
+### Corregido
+- Visualizador: al cerrar la captura de PipeWire, un `pw-record` que no
+  salía a tiempo quedaba sin recoger; y un resultado tardío podía abrir la
+  captura después de cerrar Zebamp.
+- MilkDrop: las órdenes a projectM (siguiente preset, bloquear, título…) se
+  ejecutan con su contexto OpenGL activo; antes podían llegar fuera de él.
+- Zebamp podía cerrarse con un fallo (segmentation fault) al salir o al
+  reiniciar MilkDrop si en ese momento se mostraba uno de los presets nativos
+  de projectM (`lib*.so`).
+- Una respuesta de error de lrclib.net (400/404) dejaba la conexión abierta.
 
 ## 1.0.0 - 2026-12-13
 

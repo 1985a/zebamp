@@ -89,7 +89,7 @@ DEFAULTS = {
     "milkdrop_w": 640,
     "milkdrop_h": 480,
     "milkdrop_fps": 60,
-    "milkdrop_quality": "medium",  # low | medium | high
+    "milkdrop_quality": "auto",    # auto | low | medium | high | custom
     "milkdrop_duration": 20,   # segundos por preset
     "milkdrop_shuffle": True,
     "milkdrop_title": True,
@@ -103,6 +103,13 @@ DEFAULTS = {
     "milkdrop_mesh_x": 48,         # calidad personalizada
     "milkdrop_mesh_y": 36,
     "milkdrop_texture": 1024,
+    "milkdrop_karaoke": False,     # letra en karaoke sobre la visualización (tecla Y)
+    "milkdrop_show_bpm": False,    # BPM en la esquina (tecla B)
+    "milkdrop_beat_sync": True,    # cambiar de preset al empezar un compás
+    "karaoke_scale": 1.0,          # tamaño de la letra del karaoke
+    "karaoke_color": "#46c8ff",    # color de la parte ya cantada
+    "karaoke_beat": True,          # la parte cantada brilla un poco con cada golpe
+    "karaoke_show_bpm": True,
     "close_to_tray": False,
     "bookmarks": [],           # [{file, title, pos}]
     "smart_lists": [],         # listas por reglas (ver smartlist.py)

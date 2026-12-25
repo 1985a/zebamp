@@ -21,7 +21,7 @@ from .skin.zebamp_skin import zebamp_skin
 from .ui.eqwin import EqPanel
 from .ui.mainwin import MainPanel
 from .ui.plwin import PlaylistPanel
-from .vis import Visualizer
+from .vis import BeatService, Visualizer
 from .i18n import tr
 
 log = logging.getLogger(__name__)
@@ -116,6 +116,7 @@ class ZebampApp:
             self.pw.cleanup_stale()
         self.eq = Equalizer(self.cfg, self.pw)
         self.vis = Visualizer(self.cfg, self.player)
+        self.beat = BeatService(self.vis, self.player, self.vis)
         self.vis.shown = lambda: self._shown and self.is_visible()
         from .notify import SongNotifier
         self.notifier = SongNotifier(self)
@@ -869,6 +870,9 @@ class ZebampApp:
         if ctrl and shift and key == Qt.Key.Key_A:
             self.toggle_art_panel()
             return True
+        if ctrl and shift and key == Qt.Key.Key_Y:
+            self.show_karaoke()
+            return True
         if ctrl and alt and Qt.Key.Key_0 <= key <= Qt.Key.Key_5:
             self.stats.rate_current(key - Qt.Key.Key_0)
             self.main_panel.set_temp_text(tr("Valoración: ") + ("*" * (key - Qt.Key.Key_0) or tr("ninguna")))
@@ -889,7 +893,7 @@ class ZebampApp:
                      K.Key_P: self.show_preferences, K.Key_W: self.toggle_main_shade,
                      K.Key_T: self.toggle_time_mode, K.Key_Q: self.quit,
                      K.Key_J: self.show_jump_to_time, K.Key_F: self.show_search,
-                     K.Key_K: self.toggle_milkdrop}
+                     K.Key_K: self.toggle_milkdrop, K.Key_V: self.toggle_stop_after}
             fn = table.get(key)
             if fn:
                 fn()
@@ -901,7 +905,7 @@ class ZebampApp:
         table = {
             K.Key_Z: pl.previous, K.Key_X: pl.play, K.Key_C: pl.pause,
             K.Key_V: pl.stop, K.Key_B: pl.next, K.Key_L: self.open_files,
-            K.Key_J: self.show_jump_to_file, K.Key_R: pl.toggle_repeat,
+            K.Key_J: self.show_jump_to_file, K.Key_R: self.toggle_repeat,
             K.Key_F3: self.show_search, K.Key_Slash: self.show_search,
             K.Key_S: pl.toggle_random,
             K.Key_Left: lambda: pl.seek_relative(-5), K.Key_Right: lambda: pl.seek_relative(5),
@@ -1168,6 +1172,35 @@ class ZebampApp:
             sec = sec * 60 + v
         pl.seek(min(sec, pl.duration - 1))
 
+    def toggle_repeat(self):
+        """R / repeat button: off → whole list → this song → off, and say
+        which one it is now in the song title display (as Winamp does)."""
+        pl = self.player
+        nxt = "all" if not pl.repeat else ("track" if not pl.single else "off")
+        pl.toggle_repeat()
+        if self.modern is None and getattr(self, "main_panel", None) is not None:
+            self.main_panel.set_temp_text({"off": tr("Repetir: no"), "all": tr("Repetir: toda la lista"),
+                                           "track": tr("Repetir: esta canción")}[nxt])
+
+    def toggle_stop_after(self):
+        """Ctrl+V / right-click menu: stop when this song ends (as Winamp)."""
+        pl = self.player
+        on = not pl.stop_after
+        pl.toggle_stop_after()
+        if self.modern is None and getattr(self, "main_panel", None) is not None:
+            self.main_panel.set_temp_text(tr("Detener después de esta canción") if on
+                                          else tr("Seguir reproduciendo"))
+
+    def dialog_parent(self):
+        """A shown top-level window of Zebamp to parent dialogs on.  On
+        Wayland a window with a parent is a dialog of it: sway (and most
+        tiling compositors) float it instead of tiling it as a new window."""
+        dock = getattr(self.modern, "dock", None) if self.modern is not None else None
+        for w in (dock, getattr(self, "shell", None)):
+            if w is not None and w.isVisible():
+                return w
+        return None
+
     def show_preferences(self):
         from .ui.dialogs import PreferencesDialog
         PreferencesDialog(self).exec()
@@ -1264,6 +1297,11 @@ class ZebampApp:
                       checked=self.cfg["show_art_panel"])
         else:
             self._act(m, tr("Letras…"), self.show_lyrics, "Ctrl+Shift+L")
+        self._act(m, tr("Karaoke…"), self.show_karaoke, "Ctrl+Shift+Y",
+                  checked=bool(getattr(self, "_karaoke", None) and self._karaoke.isVisible()))
+        m.addSeparator()
+        self._act(m, tr("Detener después de esta canción"), self.toggle_stop_after, "Ctrl+V",
+                  checked=self.player.stop_after)
         m.addSeparator()
         m.addMenu(self.build_bookmarks_menu(m))
         m.addMenu(self.build_skins_menu(m))
@@ -1365,6 +1403,27 @@ class ZebampApp:
         if self.cfg["show_art_panel"]:
             self.set_focused_panel(self.art_panel)
 
+    def karaoke_model(self):
+        """Lyrics shared by the karaoke window and MilkDrop's karaoke overlay."""
+        m = getattr(self, "_karaoke_model", None)
+        if m is None:
+            from .ui.karaoke import KaraokeModel
+            m = self._karaoke_model = KaraokeModel(self)
+        return m
+
+    def show_karaoke(self):
+        """Ctrl+Shift+Y: the karaoke window (closes it if it is open)."""
+        w = getattr(self, "_karaoke", None)
+        if w is not None and w.isVisible():
+            w.close()
+            return
+        if w is None:
+            from .ui.karaoke import KaraokeWindow
+            w = self._karaoke = KaraokeWindow(self)
+        w.show()
+        w.raise_()
+        w.activateWindow()
+
     def show_lyrics_window(self):
         from .ui.lyrics import LyricsWindow
         d = getattr(self, "_lyrics", None)
@@ -1450,8 +1509,8 @@ class ZebampApp:
         self._act(m, tr("Aleatorio"), pl.toggle_random, "S", checked=pl.random)
         self._act(m, tr("Consumir (quitar al reproducir)"), lambda: pl.set_option("consume", not pl.consume),
                   checked=pl.consume)
-        self._act(m, tr("Parar tras la pista actual"), lambda: pl.set_option("single", not pl.single),
-                  checked=pl.single and not pl.repeat)
+        self._act(m, tr("Detener después de esta canción"), self.toggle_stop_after, "Ctrl+V",
+                  checked=pl.stop_after)
         xm = m.addMenu(tr("Fundido entre pistas"))
         for secs in (0, 2, 4, 6, 8, 10):
             self._act(xm, tr("Desactivado") if secs == 0 else f"{secs} s",
@@ -1518,6 +1577,8 @@ class ZebampApp:
         self._act(m, tr("Reproducir"), pl.play, "X")
         self._act(m, tr("Pausa"), pl.pause, "C")
         self._act(m, tr("Detener"), pl.stop, "V")
+        self._act(m, tr("Detener después de esta canción"), self.toggle_stop_after, "Ctrl+V",
+                  checked=pl.stop_after)
         self._act(m, tr("Siguiente"), pl.next, "B")
         m.addSeparator()
         self._act(m, tr("Retroceder 5 s"), lambda: pl.seek_relative(-5), "Left")
@@ -1580,6 +1641,8 @@ class ZebampApp:
         self._act(m, tr("Configurar MilkDrop…"), self.show_milkdrop_config)
         self._act(m, tr("MilkDrop (projectM)…"), self.toggle_milkdrop, "Ctrl+Shift+K",
                   checked=bool(getattr(self, "milkdrop", None) and self.milkdrop.isVisible()))
+        self._act(m, tr("Karaoke…"), self.show_karaoke, "Ctrl+Shift+Y",
+                  checked=bool(getattr(self, "_karaoke", None) and self._karaoke.isVisible()))
         m.addSeparator()
         r = m.addMenu(tr("Fotogramas por segundo"))
         for fps in (20, 30, 50, 60, 70):

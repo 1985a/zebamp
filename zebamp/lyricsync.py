@@ -16,6 +16,7 @@ more far apart fix the speed too (least squares).
 """
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import re
@@ -24,7 +25,7 @@ from .i18n import tr
 
 # [mm:ss], [mm:ss.xx], [mm:ss:xx] (some editors use ':' for hundredths)
 _STAMP = re.compile(r"\[(\d+):(\d{1,2})(?:[.:](\d{1,3}))?\]")
-_WORD_STAMP = re.compile(r"<\d+:\d{1,2}(?:[.:]\d{1,3})?>")      # enhanced LRC word timing
+_WORD_STAMP = re.compile(r"<(\d+):(\d{1,2})(?:[.:](\d{1,3}))?>")   # enhanced LRC word timing
 _TAG = re.compile(r"^\[(ar|ti|al|by|offset|length|re|ve|au|#):(.*)\]\s*$", re.IGNORECASE)
 
 
@@ -42,6 +43,9 @@ class Lyrics:
     duration: float | None = None      # length of the release the lyrics were timed for
     source: str = ""                   # "archivo .lrc", "etiquetas", "lrclib.net"
     instrumental: bool = False
+    # per line: (character offset, time) where each timed word starts, from
+    # enhanced LRC "<mm:ss.xx>" stamps; None for lines (or lyrics) without them
+    words: list[list[tuple[int, float]] | None] | None = None
 
     @property
     def found(self) -> bool:
@@ -52,7 +56,16 @@ def parse_lrc(text: str) -> tuple[list[tuple[float, str]], float | None]:
     """Synced lines from LRC text, and the [length:] tag if present.
 
     Honours the standard [offset:±ms] tag (positive = lyrics earlier)."""
-    lines: list[tuple[float, str]] = []
+    lines, length, _words = parse_lrc_words(text)
+    return lines, length
+
+
+def parse_lrc_words(text: str) -> tuple[list[tuple[float, str]], float | None,
+                                        list[list[tuple[int, float]] | None]]:
+    """Like :func:`parse_lrc`, plus the word timings of enhanced LRC:
+    for every line, the (character offset in its text, time) of each
+    "<mm:ss.xx>" stamp, or None when the line has none."""
+    entries: list[tuple[float, str, list[tuple[int, float]] | None]] = []
     offset = 0.0
     length = None
     for raw in (text or "").splitlines():
@@ -72,11 +85,29 @@ def parse_lrc(text: str) -> tuple[list[tuple[float, str]], float | None]:
         stamps = _STAMP.findall(raw)
         if not stamps:
             continue
-        words = _WORD_STAMP.sub("", _STAMP.sub("", raw)).strip()
+        words, timed = _split_word_stamps(_STAMP.sub("", raw))
         for m, s, frac in stamps:
-            lines.append((max(0.0, _seconds(m, s, frac) - offset), words))
-    lines.sort(key=lambda x: x[0])
-    return lines, length
+            entries.append((max(0.0, _seconds(m, s, frac) - offset), words,
+                            [(i, max(0.0, t - offset)) for i, t in timed] if timed else None))
+    entries.sort(key=lambda x: x[0])
+    return [(t, x) for t, x, _w in entries], length, [w for _t, _x, w in entries]
+
+
+def _split_word_stamps(body: str) -> tuple[str, list[tuple[int, float]]]:
+    """Text of a line without its <mm:ss.xx> stamps, and where each stamp was."""
+    out = []
+    timed = []
+    pos = 0
+    for m in _WORD_STAMP.finditer(body):
+        out.append(body[pos:m.start()])
+        timed.append((sum(map(len, out)), _seconds(m.group(1), m.group(2), m.group(3))))
+        pos = m.end()
+    out.append(body[pos:])
+    joined = "".join(out)
+    lead = len(joined) - len(joined.lstrip())
+    text = joined.strip()
+    timed = [(min(len(text), max(0, i - lead)), t) for i, t in timed]
+    return text, timed
 
 
 def looks_synced(text: str) -> bool:
@@ -222,6 +253,45 @@ def current_line(lines: list[tuple[float | None, str]], lyric_t: float) -> int:
     return lo - 1
 
 
+SING_CHARS_PER_S = 13.0   # typical sung syllable rate, in characters
+
+
+def line_progress(lyrics: Lyrics, idx: int, lyric_t: float) -> float:
+    """0..1: share of line `idx`'s characters already sung at `lyric_t`.
+
+    With word timings (enhanced LRC) the wipe follows them, moving through
+    each word at an even pace until the next word starts.  Without them the
+    line is sung from its start at a typical singing pace, but never slower
+    than needed to finish before the next line begins."""
+    lines = lyrics.lines
+    if not 0 <= idx < len(lines) or lines[idx][0] is None:
+        return 0.0
+    start, text = lines[idx]
+    n = len(text)
+    if n == 0:
+        return 1.0 if lyric_t >= start else 0.0
+    nxt = lines[idx + 1][0] if idx + 1 < len(lines) else None
+    words = lyrics.words[idx] if lyrics.words and idx < len(lyrics.words) else None
+    if words:
+        points = [(0, start)] if words[0][0] > 0 else []
+        points += [(i, t) for i, t in words]
+        last_i, last_t = points[-1]
+        end_t = last_t + max(0.3, (n - last_i) / SING_CHARS_PER_S)
+        if nxt is not None:
+            end_t = max(last_t, min(end_t, nxt))
+        points.append((n, end_t))
+        for (i0, t0), (i1, t1) in itertools.pairwise(points):
+            if lyric_t < t1:
+                if lyric_t <= t0:
+                    return i0 / n
+                return (i0 + (i1 - i0) * (lyric_t - t0) / max(1e-3, t1 - t0)) / n
+        return 1.0
+    sing = 0.3 + n / SING_CHARS_PER_S
+    if nxt is not None:
+        sing = min(sing, max(0.3, 0.92 * (nxt - start)))
+    return max(0.0, min(1.0, (lyric_t - start) / sing))
+
+
 def _mmss(sec: float) -> str:
     sec = int(round(sec))
     return f"{sec // 60}:{sec % 60:02d}"
@@ -252,6 +322,14 @@ class LyricsState:
         if not self.lyrics.synced:
             return -1
         return current_line(self.lyrics.lines, self.timing.lyric_time(song_t + self.LEAD))
+
+    def karaoke_at(self, song_t: float) -> tuple[int, float]:
+        """(line on screen, 0..1 of it sung).  The line changes a little early
+        (LEAD, time to read it) but the wipe follows the real time."""
+        idx = self.line_at(song_t)
+        if idx < 0:
+            return -1, 0.0
+        return idx, line_progress(self.lyrics, idx, self.timing.lyric_time(song_t))
 
     def seek_target(self, idx: int) -> float | None:
         """Song position where line `idx` starts (None if not synced)."""

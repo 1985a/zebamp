@@ -13,9 +13,10 @@ import logging
 import os
 import shutil
 import subprocess
+import time
 
 import numpy as np
-from PySide6.QtCore import QPoint, Qt, QTimer
+from PySide6.QtCore import QPoint, QRectF, Qt, QTimer
 from PySide6.QtGui import (QImage, QOffscreenSurface, QOpenGLContext, QPainter,
                            QSurfaceFormat)
 from PySide6.QtOpenGL import (QOpenGLFramebufferObject,
@@ -75,7 +76,7 @@ def load_lib():
             return None, _ERR
         os.makedirs(CACHE, exist_ok=True)
         tmp = so + ".tmp"
-        r = subprocess.run([cxx, "-O2", "-shared", "-fPIC", "-o", tmp, SRC, "-lprojectM"],
+        r = subprocess.run([cxx, "-O2", "-shared", "-fPIC", "-o", tmp, SRC, "-lprojectM", "-lGL"],
                            capture_output=True, text=True)
         if r.returncode != 0:
             _ERR = tr("no se pudo compilar el puente de projectM:\n") + r.stderr[-800:]
@@ -112,8 +113,96 @@ def load_lib():
     lib.zpm_index.restype = ci
     lib.zpm_name.argtypes = [vp, ctypes.c_uint]
     lib.zpm_name.restype = cc
+    lib.zpm_readback.argtypes = [vp, vp, ci, ci]
+    lib.zpm_readback.restype = ci
     _LIB = lib
     return lib, ""
+
+
+class AutoQuality:
+    """Picks how many pixels (and, as a last resort, frames) MilkDrop renders
+    so it stays fluid on any machine.
+
+    Every frame reports what it cost (render + read back + paint) and how long
+    it really took since the previous one.  Over windows of ~2 s the load is
+    judged: too slow → fewer pixels (then fewer frames per second once at the
+    minimum); plenty of headroom twice in a row → more.  Changes wait a few
+    seconds so the picture does not keep changing size.
+    """
+
+    MIN_PIXELS = 150_000          # ~450x330: still recognisable presets
+    MAX_PIXELS = 2_100_000        # what "high" allows
+    STEP_DOWN, STEP_UP = 0.7, 1.25
+    WINDOW = 2.0                  # s of frames per verdict
+    SETTLE = 3.0                  # s to wait after a change
+    FPS_STEPS = (60, 45, 30)
+
+    def __init__(self, target_fps: int, pixels: int = 1_000_000):
+        self.target_fps = max(10, int(target_fps))
+        self.pixels = max(self.MIN_PIXELS, min(self.MAX_PIXELS, int(pixels)))
+        self.fps = self.target_fps
+        # pixels the window shows: a budget above it changes nothing, so
+        # lowering starts from here and raising stops here
+        self.cap = self.MAX_PIXELS
+        self._settle_until = self.SETTLE
+        self._reset(0.0)
+        self._good = 0
+
+    def _reset(self, now: float):
+        self._start = now
+        self._cost = 0.0
+        self._frames = 0
+
+    def frame(self, cost: float, now: float) -> bool:
+        """Account one frame; True when pixels or fps changed."""
+        if now < self._settle_until:
+            self._start = now             # ignore the frames right after a change
+            return False
+        self._cost += cost
+        self._frames += 1
+        span = now - self._start
+        if span < self.WINDOW or self._frames < 5:
+            return False
+        interval = 1.0 / self.fps
+        load = (self._cost / self._frames) / interval
+        achieved = self._frames / span
+        self._reset(now)
+        changed = False
+        if load > 0.7 or achieved < 0.85 * self.fps:
+            self._good = 0
+            changed = self._lower()
+        elif load < 0.3 and achieved >= 0.95 * self.fps:
+            self._good += 1
+            if self._good >= 2:
+                self._good = 0
+                changed = self._raise()
+        else:
+            self._good = 0
+        if changed:
+            self._settle_until = now + self.SETTLE
+        return changed
+
+    def _lower(self) -> bool:
+        current = min(self.pixels, max(self.MIN_PIXELS, self.cap))
+        if current > self.MIN_PIXELS:
+            self.pixels = max(self.MIN_PIXELS, int(current * self.STEP_DOWN))
+            return True
+        lower = [f for f in self.FPS_STEPS if f < self.fps]
+        if lower:
+            self.fps = lower[0]
+            return True
+        return False
+
+    def _raise(self) -> bool:
+        if self.fps < self.target_fps:     # smoothness before sharpness
+            higher = [f for f in reversed(self.FPS_STEPS) if f > self.fps] + [self.target_fps]
+            self.fps = min(self.target_fps, higher[0])
+            return True
+        top = min(self.MAX_PIXELS, max(self.MIN_PIXELS, self.cap))
+        if self.pixels < top:
+            self.pixels = min(top, int(self.pixels * self.STEP_UP))
+            return True
+        return False
 
 
 def available() -> tuple[bool, str]:
@@ -121,6 +210,28 @@ def available() -> tuple[bool, str]:
         return False, tr("projectM no está instalado (paquete «projectm»)")
     lib, err = load_lib()
     return lib is not None, err
+
+
+class _InContext:
+    """Calls into projectM that change presets, titles or settings, run with
+    MilkDrop's OpenGL context current: right away inside a frame, otherwise
+    queued for the start of the next frame.  projectM may touch OpenGL in
+    any of them (loading a preset, its textures and shaders), and GL calls
+    without a current context are undefined behaviour in the driver."""
+
+    def __init__(self, win):
+        self._win = win
+
+    def __getattr__(self, name):
+        fn = getattr(self._win.lib, name)
+
+        def call(*args):
+            w = self._win
+            if w._in_gl:
+                fn(*args)
+            else:
+                w._gl_ops.append(lambda: fn(*args))
+        return call
 
 
 class MilkdropWindow(QWidget):
@@ -131,7 +242,9 @@ class MilkdropWindow(QWidget):
     would freeze the whole player.
     """
 
+    SELF_TIMED = 1_000_000     # preset duration given to projectM when Zebamp picks the moment
     BUDGET = {"low": 400_000, "medium": 1_000_000, "high": 2_100_000, "custom": 8_300_000}
+    # "auto" starts like "medium" and lets AutoQuality move it
 
     def __init__(self, app, embedded_in: QWidget | None = None):
         # embedded: a child filling the visualisation tab of a modern skin
@@ -148,8 +261,20 @@ class MilkdropWindow(QWidget):
         self.surf = None
         self.fbo = None
         self._img = None
+        self._frame_buf: np.ndarray | None = None     # pixels the shim copies frames into
+        self._img_pixels: np.ndarray | None = None    # the array _img points into
         self._rsize = (0, 0)
         self._pending: list[np.ndarray] = []
+        self.auto = (AutoQuality(int(app.cfg["milkdrop_fps"]))
+                     if app.cfg["milkdrop_quality"] == "auto" else None)
+        self._paint_cost = 0.0
+        self._in_gl = False               # MilkDrop's GL context is current
+        self._gl_ops: list = []           # projectM calls waiting for it
+        self.gl = _InContext(self)
+        self._karaoke = None              # KaraokePainter while the overlay is on
+        self._last_switch = time.monotonic()
+        self._last_index = -1
+        self._beat_count = 0
         self.setWindowTitle("MilkDrop - Zebamp")
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -184,7 +309,11 @@ class MilkdropWindow(QWidget):
     def _render_size(self):
         dpr = self.devicePixelRatioF()
         w, h = max(16, int(self.width() * dpr)), max(16, int(self.height() * dpr))
-        budget = self.BUDGET.get(self.app.cfg["milkdrop_quality"], 1_000_000)
+        if self.auto is not None:
+            self.auto.cap = w * h
+            budget = self.auto.pixels
+        else:
+            budget = self.BUDGET.get(self.app.cfg["milkdrop_quality"], 1_000_000)
         if w * h > budget:
             f = (budget / (w * h)) ** 0.5
             w, h = max(16, int(w * f)), max(16, int(h * f))
@@ -216,6 +345,7 @@ class MilkdropWindow(QWidget):
         cfg = self.app.cfg
         presets = preset_dirs(cfg)
         data = find_datadir() or "/usr/share/projectM"
+        # "auto" keeps medium's mesh and texture: the pixel count is what it adapts
         mesh = {"low": (32, 24), "medium": (48, 36), "high": (64, 48)}.get(cfg["milkdrop_quality"], (48, 36))
         tex = {"low": 512, "medium": 1024, "high": 2048}.get(cfg["milkdrop_quality"], 1024)
         if cfg["milkdrop_quality"] == "custom":
@@ -234,6 +364,8 @@ class MilkdropWindow(QWidget):
             self.ctx.doneCurrent()
             return False
         self._rsize = (w, h)
+        if cfg["milkdrop_beat_sync"]:
+            self.lib.zpm_duration(self.pm, self.SELF_TIMED)
         if cfg["milkdrop_shuffle"]:
             self.lib.zpm_random(self.pm, 1)
         self.ctx.doneCurrent()
@@ -262,7 +394,13 @@ class MilkdropWindow(QWidget):
             return
         if not self.ctx.makeCurrent(self.surf):
             return
+        t0 = time.perf_counter()
+        self._in_gl = True
         try:
+            ops, self._gl_ops = self._gl_ops, []
+            for op in ops:
+                op()
+            self._beat_switch()
             w, h = self._render_size()
             if (w, h) != self._rsize:
                 self._make_fbo(w, h)
@@ -277,16 +415,64 @@ class MilkdropWindow(QWidget):
                                        len(data))
             self.fbo.bind()
             self.lib.zpm_render(self.pm)
-            img = self.fbo.toImage(False)
-            # opaque format: painting becomes a plain copy (no alpha blending)
-            img.reinterpretAsFormat(QImage.Format.Format_RGB32)
-            self._img = img
+            buf = self._frame_buf
+            if buf is None or buf.shape != (h, w):
+                buf = self._frame_buf = np.zeros((h, w), dtype=np.uint32)
+            if self.lib.zpm_readback(self.pm, buf.ctypes.data, w, h):
+                # opaque format: painting becomes a plain copy (no alpha blending).
+                # The QImage borrows buf's memory: keep that array alive with it,
+                # since a resize replaces _frame_buf before the next frame arrives.
+                self._img = QImage(buf.data, w, h, w * 4, QImage.Format.Format_RGB32)
+                self._img_pixels = buf
             self.fbo.release()
         finally:
+            self._in_gl = False
             self.ctx.doneCurrent()
+        if self.auto is not None:
+            self._adapt(time.perf_counter() - t0 + self._paint_cost)
         self.update()
 
+    # ------------------------------------------------------ beat sync
+    def _beat_switch(self):
+        """With "change preset on the beat", Zebamp (not projectM) decides
+        when the preset changes: once its time is up, on the first beat of a
+        4-beat group; without a steady beat, simply when the time is up."""
+        cfg = self.app.cfg
+        if not cfg["milkdrop_beat_sync"] or not self.pm:
+            return
+        now = time.monotonic()
+        idx = self.lib.zpm_index(self.pm)
+        if idx != self._last_index:            # changed by a hard cut or by hand
+            self._last_index = idx
+            self._last_switch = now
+        if self.lib.zpm_locked(self.pm) or self.app.player.state != "play":
+            return
+        waited = now - self._last_switch
+        duration = float(cfg["milkdrop_duration"])
+        if waited < duration:
+            return
+        st = self.app.beat.state
+        if st.bpm > 0 and st.conf >= 0.5 and waited < duration + 8:
+            if st.count == self._beat_count:
+                return
+            self._beat_count = st.count
+            if st.count % 4 != 1:
+                return
+        self.next_preset(toast=False)
+
+    def _adapt(self, cost: float):
+        fps = self.auto.fps
+        if self.auto.frame(cost, time.monotonic()):
+            log.info("MilkDrop auto quality: %d px, %d fps", self.auto.pixels, self.auto.fps)
+            if self.auto.fps != fps:
+                self.timer.setInterval(int(1000 / self.auto.fps))
+
     def paintEvent(self, ev):
+        t0 = time.perf_counter()
+        self._paint(ev)
+        self._paint_cost = time.perf_counter() - t0
+
+    def _paint(self, ev):
         p = QPainter(self)
         if self._img is None or self._img.isNull():
             p.fillRect(self.rect(), Qt.GlobalColor.black)
@@ -303,17 +489,79 @@ class MilkdropWindow(QWidget):
         else:
             p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
             p.drawImage(self.rect(), self._img)
+        self._paint_overlays(p)
         p.end()
+
+    def _paint_overlays(self, p: QPainter):
+        cfg = self.app.cfg
+        if not (cfg["milkdrop_karaoke"] or cfg["milkdrop_show_bpm"]):
+            return
+        from .ui.karaoke import KaraokePainter, paint_bpm
+        rect = QRectF(self.rect())
+        beat = self.app.beat.state
+        if cfg["milkdrop_karaoke"]:
+            if self._karaoke is None:
+                self._karaoke = KaraokePainter()
+            frame = self.app.karaoke_model().frame(self.app.player.elapsed)
+            if frame.text or frame.next_text:          # no messages over the picture
+                self._karaoke.paint(p, rect, frame, scale=float(cfg["karaoke_scale"]),
+                                    color=cfg["karaoke_color"], overlay=True,
+                                    pulse=beat.pulse if cfg["karaoke_beat"] and beat.conf >= 0.4 else 0.0)
+        if cfg["milkdrop_show_bpm"]:
+            paint_bpm(p, rect, beat, max(12, int(rect.height() * 0.03)))
+
+    def _sync_helpers(self):
+        """Ask for the beat tracker / lyrics only while something uses them."""
+        cfg = self.app.cfg
+        on = self.timer.isActive()
+        if on and (cfg["milkdrop_beat_sync"] or cfg["milkdrop_show_bpm"]):
+            self.app.beat.want(self)
+        else:
+            self.app.beat.release(self)
+        model = self.app.karaoke_model()
+        if on and cfg["milkdrop_karaoke"]:
+            model.acquire(self)
+        else:
+            model.release(self)
+
+    def toggle_overlay(self, key: str):
+        cfg = self.app.cfg
+        cfg[key] = not cfg[key]
+        cfg.save()
+        self._sync_helpers()
+        self.update()
+
+    def toggle_beat_sync(self):
+        cfg = self.app.cfg
+        cfg["milkdrop_beat_sync"] = not cfg["milkdrop_beat_sync"]
+        cfg.save()
+        self.apply_beat_sync()
+
+    def apply_beat_sync(self):
+        """Hand the preset timing to projectM or take it, as the setting says."""
+        cfg = self.app.cfg
+        if self.pm:
+            self.gl.zpm_duration(self.pm, self.SELF_TIMED if cfg["milkdrop_beat_sync"]
+                                  else int(cfg["milkdrop_duration"]))
+        self._last_switch = time.monotonic()
+        self._sync_helpers()
 
     # --------------------------------------------------------- control
     def start(self):
-        self.timer.setInterval(int(1000 / max(10, min(144, int(self.app.cfg["milkdrop_fps"])))))
+        fps = int(self.app.cfg["milkdrop_fps"])
+        if self.auto is not None:
+            if self.auto.target_fps != max(10, fps):      # the user picked another rate
+                self.auto.target_fps = self.auto.fps = max(10, fps)
+            fps = self.auto.fps
+        self.timer.setInterval(int(1000 / max(10, min(144, fps))))
         self._attach()
         self.timer.start()
+        self._sync_helpers()
 
     def stop(self):
         self.timer.stop()
         self._detach()
+        self._sync_helpers()
 
     def showEvent(self, ev):
         super().showEvent(ev)
@@ -333,6 +581,7 @@ class MilkdropWindow(QWidget):
 
     def shutdown(self):
         self.stop()
+        self._gl_ops.clear()
         if self.pm and self.ctx is not None and self.ctx.makeCurrent(self.surf):
             self.lib.zpm_destroy(self.pm)
             self.pm = None
@@ -348,35 +597,37 @@ class MilkdropWindow(QWidget):
         t = song_title(s)
         if t != self._title_shown:
             self._title_shown = t
-            self.lib.zpm_title(self.pm, t.encode("utf-8", "replace"))
+            self.gl.zpm_title(self.pm, t.encode("utf-8", "replace"))
 
-    def next_preset(self, hard=False):
+    def next_preset(self, hard=False, toast=True):
         if self.pm:
             if self.app.cfg["milkdrop_shuffle"]:
-                self.lib.zpm_random(self.pm, 1 if hard else 0)
+                self.gl.zpm_random(self.pm, 1 if hard else 0)
             else:
-                self.lib.zpm_next(self.pm, 1 if hard else 0)
-            self._toast_name()
+                self.gl.zpm_next(self.pm, 1 if hard else 0)
+            self._last_switch = time.monotonic()
+            if toast:
+                self._toast_name()
 
     def prev_preset(self):
         if self.pm:
-            self.lib.zpm_prev(self.pm, 1)
+            self.gl.zpm_prev(self.pm, 1)
             self._toast_name()
 
     def toggle_lock(self):
         if self.pm:
             on = not self.lib.zpm_locked(self.pm)
-            self.lib.zpm_lock(self.pm, 1 if on else 0)
-            self.lib.zpm_toast(self.pm, (tr("Preset bloqueado") if on else tr("Preset desbloqueado")).encode())
+            self.gl.zpm_lock(self.pm, 1 if on else 0)
+            self.gl.zpm_toast(self.pm, (tr("Preset bloqueado") if on else tr("Preset desbloqueado")).encode())
 
     def toggle_shuffle(self):
         cfg = self.app.cfg
         cfg["milkdrop_shuffle"] = not cfg["milkdrop_shuffle"]
         cfg.save()
         if self.pm:
-            self.lib.zpm_shuffle(self.pm, 1 if cfg["milkdrop_shuffle"] else 0)
+            self.gl.zpm_shuffle(self.pm, 1 if cfg["milkdrop_shuffle"] else 0)
             order = tr("Orden aleatorio") if cfg["milkdrop_shuffle"] else tr("Orden secuencial")
-            self.lib.zpm_toast(self.pm, order.encode())
+            self.gl.zpm_toast(self.pm, order.encode())
 
     def current_name(self) -> str:
         if not self.pm:
@@ -387,7 +638,7 @@ class MilkdropWindow(QWidget):
         return self.lib.zpm_name(self.pm, i).decode("utf-8", "replace")
 
     def _toast_name(self):
-        QTimer.singleShot(50, lambda: self.pm and self.lib.zpm_toast(
+        QTimer.singleShot(50, lambda: self.pm and self.gl.zpm_toast(
             self.pm, os.path.splitext(self.current_name())[0].encode("utf-8", "replace")))
 
     def toggle_fullscreen(self):
@@ -402,8 +653,8 @@ class MilkdropWindow(QWidget):
     def set_duration(self, sec):
         self.app.cfg["milkdrop_duration"] = sec
         self.app.cfg.save()
-        if self.pm:
-            self.lib.zpm_duration(self.pm, sec)
+        if self.pm and not self.app.cfg["milkdrop_beat_sync"]:
+            self.gl.zpm_duration(self.pm, sec)
 
     def choose_preset(self):
         if not self.pm:
@@ -412,7 +663,7 @@ class MilkdropWindow(QWidget):
                  for i in range(self.lib.zpm_count(self.pm))]
         dlg = PresetPicker(self.app, names, self.lib.zpm_index(self.pm))
         if dlg.exec() and dlg.chosen is not None:
-            self.lib.zpm_select(self.pm, dlg.chosen, 0)
+            self.gl.zpm_select(self.pm, dlg.chosen, 0)
             self._toast_name()
 
     # ----------------------------------------------------------- input
@@ -444,6 +695,10 @@ class MilkdropWindow(QWidget):
             self._on_song()
         elif k == K.Key_C:
             self.app.show_milkdrop_config()
+        elif k == K.Key_Y:
+            self.toggle_overlay("milkdrop_karaoke")
+        elif k == K.Key_M:
+            self.toggle_overlay("milkdrop_show_bpm")
         elif not self.app.handle_key(ev):
             super().keyPressEvent(ev)
 
@@ -486,7 +741,8 @@ class MilkdropWindow(QWidget):
             a.setCheckable(True)
             a.setChecked(int(self.app.cfg["milkdrop_duration"]) == sec)
         q = m.addMenu(tr("Calidad"))
-        for key, label in (("low", tr("Baja (más ligera)")), ("medium", tr("Media")), ("high", tr("Alta"))):
+        for key, label in (("auto", tr("Automática (se adapta al equipo)")), ("low", tr("Baja (más ligera)")),
+                           ("medium", tr("Media")), ("high", tr("Alta"))):
             a = q.addAction(label, lambda k=key: self._set_quality(k))
             a.setCheckable(True)
             a.setChecked(self.app.cfg["milkdrop_quality"] == key)
@@ -498,6 +754,15 @@ class MilkdropWindow(QWidget):
         a = m.addAction(tr("Mostrar título al cambiar de canción"), self._toggle_title)
         a.setCheckable(True)
         a.setChecked(bool(self.app.cfg["milkdrop_title"]))
+        a = m.addAction(tr("Cambiar de preset al ritmo"), self.toggle_beat_sync)
+        a.setCheckable(True)
+        a.setChecked(bool(self.app.cfg["milkdrop_beat_sync"]))
+        a = m.addAction(tr("Karaoke sobre la visualización\tY"), lambda: self.toggle_overlay("milkdrop_karaoke"))
+        a.setCheckable(True)
+        a.setChecked(bool(self.app.cfg["milkdrop_karaoke"]))
+        a = m.addAction(tr("Mostrar BPM\tM"), lambda: self.toggle_overlay("milkdrop_show_bpm"))
+        a.setCheckable(True)
+        a.setChecked(bool(self.app.cfg["milkdrop_show_bpm"]))
         m.addSeparator()
         m.addAction(tr("Configuración de MilkDrop…\tC"), self.app.show_milkdrop_config)
         m.addAction(tr("Pantalla completa\tEnter / doble clic"), self.toggle_fullscreen)

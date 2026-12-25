@@ -20,6 +20,32 @@ def _language_argument(argv) -> str | None:
     return None
 
 
+CRASH_LOG_MAX = 256 * 1024
+_CRASH_FH = None          # the crash log stays open while Zebamp runs
+
+
+def _crash_log():
+    """If Zebamp dies in native code (projectM, a GPU driver, Qt), write the
+    Python stack of every thread to ~/.cache/zebamp/fallos.log: without it a
+    crash leaves only a core dump with no Python frames."""
+    import faulthandler
+    import time
+    cache = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")), "zebamp")
+    path = os.path.join(cache, "fallos.log")
+    try:
+        os.makedirs(cache, exist_ok=True)
+        if os.path.exists(path) and os.path.getsize(path) > CRASH_LOG_MAX:
+            os.replace(path, path + ".1")          # keep one older file, never grow forever
+        fh = open(path, "a", encoding="utf-8")  # noqa: SIM115 - must stay open until a crash
+        fh.write(f"--- Zebamp pid {os.getpid()} iniciado {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
+        fh.flush()
+        faulthandler.enable(file=fh, all_threads=True)
+        global _CRASH_FH
+        _CRASH_FH = fh
+    except OSError:
+        faulthandler.enable()                      # stderr, better than nothing
+
+
 def main(argv=None):
     from . import i18n
     from .config import Config
@@ -56,6 +82,7 @@ def main(argv=None):
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.debug else logging.WARNING,
                         format="%(levelname)s %(name)s: %(message)s")
+    _crash_log()
     from PySide6.QtCore import QTimer
     from PySide6.QtGui import QGuiApplication
     from PySide6.QtWidgets import QApplication

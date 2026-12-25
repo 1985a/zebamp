@@ -221,6 +221,7 @@ class PlaylistPanel(SkinPanel):
         app.player.queueChanged.connect(self._on_queue)
         app.player.statusChanged.connect(self._on_status)
         app.player.songChanged.connect(self.update)
+        app.player.optionsChanged.connect(self.update)   # the stop-after mark
         app.vis.frame.connect(self._on_vis)
         self._last_cur = None
         self._total = 0.0
@@ -666,6 +667,7 @@ class PlaylistPanel(SkinPanel):
         p.setFont(font)
         fm = QFontMetrics(font)
         cur = self.app.player.current_pos
+        stop_after = self.app.player.stop_after
         first = self.scroll
         last = min(len(q), first + self.visible_rows() + 1)
         width = rect.width()
@@ -686,13 +688,16 @@ class PlaylistPanel(SkinPanel):
                 title = f"{i + 1}. {song_title(s)}"
             else:
                 title = song_title(s)
-            avail = width - dw - 8
+            avail = width - dw - 8 - (rh // 3 + 4 if i == cur and stop_after else 0)
             el = fm.elidedText(title, Qt.TextElideMode.ElideRight, max(10, avail))
             p.drawText(QRect(rect.left() + 2, y, avail, rh),
                        Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, el)
             if dtext:
                 p.drawText(QRect(rect.right() - dw - 3, y, dw + 2, rh),
                            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, dtext)
+            if i == cur and stop_after:      # MPD stops when this song ends: a stop square
+                sq = max(3, rh // 3)
+                p.fillRect(QRect(rect.right() - dw - 6 - sq, y + (rh - sq) // 2, sq, sq), color)
             if i == self.cursor_row and self.hasFocus():
                 pen = p.pen()
                 p.setPen(QColor(cols["normal"]))

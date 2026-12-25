@@ -5,11 +5,11 @@ import os
 import time
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, QTimer
-from PySide6.QtGui import QFontMetrics, QPainter, QPixmap
+from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPixmap
 from PySide6.QtWidgets import QToolTip
 
 from ..player import fmt_time, song_title
-from .base import (Area, Button, SkinPanel, Slider, Toggle, draw_bitmap_text,
+from .base import (Area, BadgeButton, Button, RepeatToggle, SkinPanel, Slider, Toggle, draw_bitmap_text,
                    ttf_font)
 from ..i18n import tr
 
@@ -180,7 +180,7 @@ class MainPanel(SkinPanel):
         p.songChanged.connect(self._on_song)
         p.queueChanged.connect(self._on_song)
         p.volumeChanged.connect(lambda: self.update_logical(QRect(107, 57, 110, 13)))
-        p.optionsChanged.connect(lambda: self.update_logical(QRect(164, 89, 74, 15)))
+        p.optionsChanged.connect(self._on_options)
         app.vis.frame.connect(self._on_vis)
         self.rebuild()
         self._on_song()
@@ -289,20 +289,32 @@ class MainPanel(SkinPanel):
                ("STOP", (85, 88, 23, 18), pl.stop, tr("Detener (V)")),
                ("NEXT", (108, 88, 22, 18), pl.next, tr("Siguiente (B)")),
                ("EJECT", (136, 89, 22, 16), a.open_files, tr("Abrir archivos (L)"))]
+
+        def badge_color():
+            return self.skin.pledit.get("current") or QColor(255, 255, 255)
+
+        def sprites_of(n):
+            return lambda: (self.skin.sprite("CBUTTONS", n), self.skin.sprite("CBUTTONS", n + "_D"))
+
         for name, rect, fn, tip in cbs:
-            self.add(Button(rect, (lambda n=name: (self.skin.sprite("CBUTTONS", n),
-                                                   self.skin.sprite("CBUTTONS", n + "_D"))),
-                            on_click=fn, tooltip=tip))
+            sprites = sprites_of(name)
+            if name == "STOP":       # a small stop square: MPD stops after this song
+                self.add(BadgeButton(rect, sprites, badge=lambda: pl.stop_after, color=badge_color,
+                                     on_click=fn, tooltip=tip))
+            else:
+                self.add(Button(rect, sprites, on_click=fn, tooltip=tip))
         self.add(Toggle((164, 89, 47, 15),
                         lambda: tuple(self.skin.sprite("SHUFREP", n) for n in
                                       ("SHUFFLE", "SHUFFLE_D", "SHUFFLE_SEL", "SHUFFLE_SEL_D")),
                         selected=lambda: pl.random, on_click=pl.toggle_random,
                         tooltip=tr("Aleatorio (S)")))
-        self.add(Toggle((210, 89, 28, 15),
-                        lambda: tuple(self.skin.sprite("SHUFREP", n) for n in
-                                      ("REPEAT", "REPEAT_D", "REPEAT_SEL", "REPEAT_SEL_D")),
-                        selected=lambda: pl.repeat, on_click=pl.toggle_repeat,
-                        tooltip=tr("Repetir: no / todo / pista (R)")))
+        self.add(RepeatToggle((210, 89, 28, 15),
+                              lambda: tuple(self.skin.sprite("SHUFREP", n) for n in
+                                            ("REPEAT", "REPEAT_D", "REPEAT_SEL", "REPEAT_SEL_D")),
+                              selected=lambda: pl.repeat, single=lambda: pl.single,
+                              color=badge_color,
+                              on_click=a.toggle_repeat,
+                              tooltip=tr("Repetir: no / toda la lista / esta canción (R)")))
         self.add(Area((253, 91, 13, 15), on_click=a.show_about, tooltip=tr("Acerca de")))
 
     def _build_shade(self):
@@ -571,7 +583,14 @@ class MainPanel(SkinPanel):
         s = f"{pos + 1}. {title}" if pos >= 0 else title
         if dur > 0:
             s += f" ({fmt_time(dur)})"
+        if pl.stop_after:
+            s += "  " + tr("[se detiene al terminar]")
         return s
+
+    def _on_options(self):
+        self.update_logical(QRect(85, 88, 23, 18))       # stop button badge
+        self.update_logical(QRect(164, 89, 74, 15))      # shuffle / repeat
+        self._on_song()                                   # "stops after this song" in the title
 
     def _on_song(self):
         self.marquee.set_text(self.song_text())

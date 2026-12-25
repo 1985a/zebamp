@@ -54,6 +54,11 @@ USER_AGENT = "Zebamp/1.0 (MPD client)"
 def http_json(url: str, timeout=12):
     import json
     import urllib.request
+    import urllib.error
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read().decode("utf-8", "replace"))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError as e:
+        e.close()                 # a 4xx/5xx error carries the open response
+        raise

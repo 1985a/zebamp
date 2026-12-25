@@ -69,7 +69,9 @@ por socket local).</p>
 <h3>3. Controlar</h3>
 <p>Botones de la ventana principal, o las teclas de Winamp: <kbd>Z</kbd> anterior,
 <kbd>X</kbd> reproducir, <kbd>C</kbd> pausa, <kbd>V</kbd> detener, <kbd>B</kbd> siguiente,
-<kbd>Espacio</kbd> reproducir/pausa. Las teclas multimedia del teclado también funcionan
+<kbd>Espacio</kbd> reproducir/pausa. <kbd>Ctrl+V</kbd> (o clic derecho › Reproducción ›
+<b>Detener después de esta canción</b>) deja terminar la canción y para; lo hace MPD, así que
+vale aunque cierres Zebamp, y se apaga solo al parar. Las teclas multimedia del teclado también funcionan
 (<a href="#escritorio">más</a>).</p>
 <h3>El menú principal</h3>
 <p>Casi todo está en el <b>menú principal</b>: botón de la esquina superior izquierda de la
@@ -98,7 +100,9 @@ cambia el volumen.</li>
 <li><b>EQ / PL</b>: muestran u ocultan el <a href="#ecualizador">ecualizador</a> y la
 <a href="#lista">lista</a>.</li>
 <li><b>Aleatorio / Repetir</b>: <kbd>S</kbd> y <kbd>R</kbd>. Repetir alterna entre no, toda la
-lista y pista actual.</li>
+lista y pista actual, y el título lo dice al cambiar. Un pequeño <b>«1»</b> en la esquina del
+botón indica que se repite solo esta canción (botón encendido); con el botón apagado, el «1»
+significa que MPD termina esta canción y se detiene.</li>
 </ul>
 <h3>Barra lateral O · A · I · D · V</h3>
 <table class='k'>
@@ -289,6 +293,8 @@ de espectro o MilkDrop. Doble clic sobre MilkDrop en la pestaña lo abre en su v
         ("R", "orden aleatorio sí/no"),
         ("T", "mostrar el título de la canción"),
         ("C", "configuración de MilkDrop"),
+        ("Y", "letra en <a href='#karaoke'>karaoke</a> sobre la visualización"),
+        ("M", "mostrar el BPM (tempo) en la esquina"),
         ("Enter F F11", "pantalla completa (o doble clic)"),
         ("Esc", "salir de pantalla completa / cerrar"),
     ]) + """
@@ -296,6 +302,12 @@ de espectro o MilkDrop. Doble clic sobre MilkDrop en la pestaña lo abre en su v
 cambiar, duración de la transición, cortes bruscos con los golpes de la música, calidad,
 malla, textura, fotogramas por segundo y sensibilidad al ritmo. Con «Siguiente preset al azar»
 el siguiente preset se elige aleatoriamente.</p>
+<p><b>Calidad «Automática»</b> (la elegida al principio): Zebamp mide lo que tarda cada
+fotograma y ajusta solo la resolución de MilkDrop (y, si no basta, los fotogramas por
+segundo) para que vaya fluido en cualquier equipo; cuando sobra potencia, vuelve a subirla.</p>
+<p><b>Cambiar de preset al ritmo</b> (clic derecho o configuración): cuando se cumple el tiempo
+del preset, el cambio espera al primer golpe de un grupo de cuatro, según el tempo que Zebamp
+detecta en la música. Si la canción no tiene un ritmo claro, cambia por tiempo como siempre.</p>
 """),
 
     ("radio", "Radio por Internet", """
@@ -350,6 +362,36 @@ una ventana aparte o cerrar.</li>
 <h3>Con un skin moderno</h3>
 <p>Se abre una ventana normal con la letra, con las mismas funciones: línea actual resaltada,
 doble clic para saltar, Mayús+clic para sincronizar y clic derecho para ajustar.</p>
+"""),
+
+    ("karaoke", "Karaoke y BPM", """
+<h2>Karaoke</h2>
+<p><kbd>Ctrl+Shift+Y</kbd> (o Menú › Karaoke…) abre el escenario del karaoke: la línea que se
+canta en grande, con un barrido de color que sigue a la voz, y la siguiente debajo. También
+puede verse <b>sobre MilkDrop</b> con la tecla <kbd>Y</kbd> de su ventana.</p>
+<ul>
+<li>Necesita una <b>letra sincronizada</b> (la misma que usa la ventana de letras).</li>
+<li>Si la letra trae <b>tiempos por palabra</b> (LRC «mejorado», con marcas
+<code>&lt;mm:ss.xx&gt;</code>), el barrido los sigue palabra a palabra. Si no, avanza al ritmo
+habitual del canto y siempre termina antes de la línea siguiente.</li>
+<li>Si va desfasado, <kbd>→</kbd> / <kbd>←</kbd> retrasan o adelantan la letra un cuarto de
+segundo; se guarda para esa canción (igual que en la ventana de letras).</li>
+</ul>
+""" + _keys([
+        ("F F11 Enter", "pantalla completa (o doble clic)"),
+        ("→ ←", "letra más tarde / antes (0,25 s)"),
+        ("+ −", "letra más grande / más pequeña"),
+        ("M", "mostrar u ocultar el BPM"),
+        ("Esc", "salir de pantalla completa / cerrar"),
+    ]) + """
+<p>Clic derecho: color de la parte cantada, brillo al ritmo, volver a buscar la letra.</p>
+<h2>BPM (tempo)</h2>
+<p>Zebamp detecta el tempo de lo que suena escuchando el mismo audio que usa el visualizador:
+los golpes de bombo, caja y platillos. La lectura aparece tras unos segundos y se lleva al
+rango habitual de 78 a 160 BPM (una canción a 174 BPM se lee como 87, igual que en los
+programas de DJ). Solo trabaja mientras algo lo usa (karaoke, MilkDrop con el BPM a la vista o
+con «Cambiar de preset al ritmo») y gasta muy poco: alrededor de 5 ms por cada segundo de
+audio.</p>
 """),
 
     ("info", "Información y etiquetas", """
@@ -446,7 +488,8 @@ ni los archivos sin etiquetas de artista y título, ni las pistas de menos de 30
 <li><b>Aleatorio</b> (<kbd>S</kbd>) y <b>Repetir</b> (<kbd>R</kbd>: no / toda la lista / pista
 actual).</li>
 <li><b>Consumir</b>: quita cada canción de la lista al terminar de sonar.</li>
-<li><b>Parar tras la pista actual</b>.</li>
+<li><b>Detener después de esta canción</b> (<kbd>Ctrl+V</kbd>): con Repetir encendido también
+para; el repetir vuelve solo al detenerse.</li>
 <li><b>Fundido entre pistas</b> (crossfade) de 2 a 10 s.</li>
 <li><b>Temporizador de apagado</b> (Menú › Opciones): pausa la música dentro de 15, 30, 45,
 60, 90 o 120 minutos, o de los que tú digas, o <b>al terminar el álbum</b> (deja acabar su
@@ -579,6 +622,7 @@ posición de las ventanas.</p>
         ("B", "siguiente"), ("Espacio", "reproducir / pausa"),
         ("←/→", "retroceder / avanzar 5 s"), ("↑/↓", "subir / bajar volumen"),
         ("Ctrl+J", "saltar a un tiempo"), ("S", "aleatorio"), ("R", "repetir"),
+        ("Ctrl+V", "detener después de esta canción"),
         ("Ctrl+Alt+0…5", "valorar la canción actual"),
         ("Ctrl+Alt+B", "añadir marcador"),
     ]) + "<h3>Abrir y buscar</h3>" + _keys([
@@ -592,6 +636,7 @@ posición de las ventanas.</p>
         ("Alt+E", "lista de reproducción"), ("Alt+G", "ecualizador"),
         ("Alt+L", "biblioteca de medios"), ("Alt+R", "radio por Internet"),
         ("Ctrl+Shift+L", "letras"), ("Ctrl+Shift+A", "carátula"), ("Ctrl+K Ctrl+Shift+K", "MilkDrop"),
+        ("Ctrl+Shift+Y", "karaoke"),
         ("Alt+3", "información del archivo"), ("Alt+Q", "calidad del audio (espectrograma)"),
         ("Alt+S", "explorador de skins"),
         ("Ctrl+P Alt+K", "preferencias"), ("Ctrl+W Alt+W", "modo compacto"),

@@ -55,7 +55,9 @@ its local socket).</p>
 <h3>3. Control</h3>
 <p>The buttons of the main window, or Winamp's keys: <kbd>Z</kbd> previous,
 <kbd>X</kbd> play, <kbd>C</kbd> pause, <kbd>V</kbd> stop, <kbd>B</kbd> next,
-<kbd>Space</kbd> play/pause. The media keys of the keyboard work too
+<kbd>Space</kbd> play/pause. <kbd>Ctrl+V</kbd> (or right click › Playback ›
+<b>Stop after current song</b>) lets the song finish and then stops; MPD does it, so it holds
+even if you close Zebamp, and it turns itself off once it stops. The media keys of the keyboard work too
 (<a href="#escritorio">more</a>).</p>
 <h3>The main menu</h3>
 <p>Nearly everything is in the <b>main menu</b>: the button in the top left corner of the
@@ -84,7 +86,9 @@ volume.</li>
 <li><b>EQ / PL</b>: show or hide the <a href="#ecualizador">equalizer</a> and the
 <a href="#lista">playlist</a>.</li>
 <li><b>Shuffle / Repeat</b>: <kbd>S</kbd> and <kbd>R</kbd>. Repeat cycles through off, the
-whole playlist and the current track.</li>
+whole playlist and the current track, and the title display says which. A small <b>“1”</b> in
+the corner of the button means only this song repeats (button lit); with the button unlit,
+the “1” means MPD finishes this song and stops.</li>
 </ul>
 <h3>Side bar O · A · I · D · V</h3>
 <table class='k'>
@@ -271,6 +275,8 @@ analyzer or MilkDrop. A double-click on MilkDrop in the tab opens it in its wind
         ("R", "shuffle on/off"),
         ("T", "show the song title"),
         ("C", "MilkDrop settings"),
+        ("Y", "<a href='#karaoke'>karaoke</a> lyrics over the visualization"),
+        ("M", "show the BPM (tempo) in the corner"),
         ("Enter F F11", "full screen (or double-click)"),
         ("Esc", "leave full screen / close"),
     ]) + """
@@ -278,6 +284,12 @@ analyzer or MilkDrop. A double-click on MilkDrop in the tab opens it in its wind
 transition length, hard cuts on the beats of the music, quality, mesh, texture, frames per
 second and beat sensitivity. With “Random next preset” the next preset is picked at
 random.</p>
+<p><b>“Automatic” quality</b> (the default): Zebamp measures how long each frame takes and
+adjusts MilkDrop's resolution by itself (and, if that is not enough, the frames per second)
+so it stays fluid on any computer; when there is power to spare, it raises it again.</p>
+<p><b>Change preset on the beat</b> (right-click or settings): when the preset's time is up,
+the change waits for the first beat of a group of four, following the tempo Zebamp detects in
+the music. If the song has no clear beat, it changes on time as always.</p>
 """),
 
     ("radio", "Internet radio", """
@@ -335,6 +347,35 @@ separate window or close.</li>
 <h3>With a modern skin</h3>
 <p>A normal window opens with the lyrics, with the same features: current line highlighted,
 double-click to jump, Shift+click to sync and right-click to adjust.</p>
+"""),
+
+    ("karaoke", "Karaoke and BPM", """
+<h2>Karaoke</h2>
+<p><kbd>Ctrl+Shift+Y</kbd> (or Menu › Karaoke…) opens the karaoke stage: the line being sung,
+big, with a colour wipe that follows the voice, and the next line below it. It can also be
+shown <b>over MilkDrop</b> with the <kbd>Y</kbd> key in its window.</p>
+<ul>
+<li>It needs <b>synced lyrics</b> (the same ones the lyrics window uses).</li>
+<li>If the lyrics carry <b>word timings</b> (“enhanced” LRC, with <code>&lt;mm:ss.xx&gt;</code>
+marks), the wipe follows them word by word. Otherwise it moves at a usual singing pace and
+always finishes before the next line.</li>
+<li>If it is out of step, <kbd>→</kbd> / <kbd>←</kbd> move the lyrics a quarter of a second
+later or earlier; this is saved for that song (as in the lyrics window).</li>
+</ul>
+""" + _k([
+        ("F F11 Enter", "full screen (or double-click)"),
+        ("→ ←", "lyrics later / earlier (0.25 s)"),
+        ("+ −", "bigger / smaller lyrics"),
+        ("M", "show or hide the BPM"),
+        ("Esc", "leave full screen / close"),
+    ]) + """
+<p>Right-click: colour of the sung part, glow on the beat, look the lyrics up again.</p>
+<h2>BPM (tempo)</h2>
+<p>Zebamp detects the tempo of what is playing by listening to the same audio the visualizer
+uses: kick, snare and cymbal hits. The reading appears after a few seconds and is folded into
+the usual 78-160 BPM range (a 174 BPM song reads as 87, as in DJ software). It only works
+while something uses it (karaoke, MilkDrop with the BPM shown or with “Change preset on the
+beat”) and costs very little: about 5 ms per second of audio.</p>
 """),
 
     ("info", "File info and tags", """
@@ -429,7 +470,8 @@ bookmarks…” to rename or delete them.</p>
 <li><b>Shuffle</b> (<kbd>S</kbd>) and <b>Repeat</b> (<kbd>R</kbd>: off / whole playlist /
 current track).</li>
 <li><b>Consume</b>: removes each song from the playlist when it finishes playing.</li>
-<li><b>Stop after the current track</b>.</li>
+<li><b>Stop after current song</b> (<kbd>Ctrl+V</kbd>): it stops even with Repeat on; repeat
+comes back by itself once it stops.</li>
 <li><b>Crossfade between tracks</b> from 2 to 10 s.</li>
 <li><b>Sleep timer</b> (Menu › Options): pauses the music in 15, 30, 45, 60, 90 or 120
 minutes, or as many as you say, or <b>when the album ends</b> (it lets its last song
@@ -568,6 +610,7 @@ position of the windows.</p>
         ("B", "next"), ("Space", "play / pause"),
         ("←/→", "back / forward 5 s"), ("↑/↓", "volume up / down"),
         ("Ctrl+J", "jump to a time"), ("S", "shuffle"), ("R", "repeat"),
+        ("Ctrl+V", "stop after current song"),
         ("Ctrl+Alt+0…5", "rate the current song"),
         ("Ctrl+Alt+B", "add a bookmark"),
     ]) + "<h3>Open and search</h3>" + _k([
@@ -581,6 +624,7 @@ position of the windows.</p>
         ("Alt+E", "playlist"), ("Alt+G", "equalizer"),
         ("Alt+L", "media library"), ("Alt+R", "Internet radio"),
         ("Ctrl+Shift+L", "lyrics"), ("Ctrl+Shift+A", "album art"), ("Ctrl+K Ctrl+Shift+K", "MilkDrop"),
+        ("Ctrl+Shift+Y", "karaoke"),
         ("Alt+3", "file info"), ("Alt+Q", "audio quality (spectrogram)"),
         ("Alt+S", "skin browser"),
         ("Ctrl+P Alt+K", "preferences"), ("Ctrl+W Alt+W", "compact mode"),
