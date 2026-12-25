@@ -307,6 +307,7 @@ el siguiente preset se elige aleatoriamente.</p>
 <p><b>Calidad «Automática»</b> (la elegida al principio): Zebamp mide lo que tarda cada
 fotograma y ajusta solo la resolución de MilkDrop (y, si no basta, los fotogramas por
 segundo) para que vaya fluido en cualquier equipo; cuando sobra potencia, vuelve a subirla.</p>
+<p>Con la música en pausa o detenida, MilkDrop se queda quieto en la última imagen.</p>
 <p><b>Cambiar de preset al ritmo</b> (clic derecho o configuración): cuando se cumple el tiempo
 del preset, el cambio espera al primer golpe de un grupo de cuatro, según el tempo que Zebamp
 detecta en la música. Si la canción no tiene un ritmo claro, cambia por tiempo como siempre.</p>

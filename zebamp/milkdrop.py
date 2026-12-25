@@ -212,6 +212,12 @@ def available() -> tuple[bool, str]:
     return lib is not None, err
 
 
+# While MPD is paused or stopped the picture stays frozen (projectM animates
+# by the clock, not by the audio); a preset change or a toast asked for in
+# that time is still drawn for this long so it is seen.
+PAUSED_WAKE_S = 2.5
+
+
 class _InContext:
     """Calls into projectM that change presets, titles or settings, run with
     MilkDrop's OpenGL context current: right away inside a frame, otherwise
@@ -231,6 +237,7 @@ class _InContext:
                 fn(*args)
             else:
                 w._gl_ops.append(lambda: fn(*args))
+                w._wake_until = time.monotonic() + PAUSED_WAKE_S   # show it even when paused
         return call
 
 
@@ -270,6 +277,7 @@ class MilkdropWindow(QWidget):
         self._paint_cost = 0.0
         self._in_gl = False               # MilkDrop's GL context is current
         self._gl_ops: list = []           # projectM calls waiting for it
+        self._wake_until = 0.0            # draw while paused until (see PAUSED_WAKE_S)
         self.gl = _InContext(self)
         self._karaoke = None              # KaraokePainter while the overlay is on
         self._last_switch = time.monotonic()
@@ -388,6 +396,9 @@ class MilkdropWindow(QWidget):
                 # the classic analyser is off: read the fifo ourselves
                 r.open()
                 r.poll()
+        if (self.app.player.state != "play" and self._img is not None
+                and not self._gl_ops and time.monotonic() >= self._wake_until):
+            return          # paused or stopped: keep the last frame, no GPU work
         if not self._init_gl():
             self.timer.stop()
             self.update()

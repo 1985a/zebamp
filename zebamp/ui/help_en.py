@@ -289,6 +289,7 @@ random.</p>
 <p><b>“Automatic” quality</b> (the default): Zebamp measures how long each frame takes and
 adjusts MilkDrop's resolution by itself (and, if that is not enough, the frames per second)
 so it stays fluid on any computer; when there is power to spare, it raises it again.</p>
+<p>With the music paused or stopped, MilkDrop holds the last picture.</p>
 <p><b>Change preset on the beat</b> (right-click or settings): when the preset's time is up,
 the change waits for the first beat of a group of four, following the tempo Zebamp detects in
 the music. If the song has no clear beat, it changes on time as always.</p>

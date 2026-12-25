@@ -57,6 +57,9 @@ versiones según [PEP 440](https://peps.python.org/pep-0440/).
   la GPU, Qt), la pila de Python queda en `~/.cache/zebamp/fallos.log`.
 
 ### Corregido
+- MilkDrop se queda quieto con la música en pausa o detenida (seguía
+  animándose y cambiando de preset sin sonido); un cambio de preset pedido en
+  pausa se ve igualmente. Sin dibujar, tampoco gasta GPU.
 - Ritmo: la lectura ya no depende del volumen de MPD (a volumen bajo y alto
   daba tempos distintos), los ritmos con tresillos ya no se leen a 3/4 del
   tempo (elige entre los picos con una preferencia por tempos habituales:

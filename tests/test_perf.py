@@ -93,3 +93,32 @@ class AnalyzerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PausedFreezeTest(unittest.TestCase):
+    """MilkDrop keeps the last frame while MPD is paused or stopped (projectM
+    animates by the clock, so it would go on moving without sound)."""
+
+    def tick_draws(self, state, ops=(), wake=0.0):
+        from types import SimpleNamespace
+
+        from zebamp.milkdrop import MilkdropWindow
+        drew = []
+        win = SimpleNamespace(
+            isVisible=lambda: True, isMinimized=lambda: False,
+            app=SimpleNamespace(vis=SimpleNamespace(reader=None), player=SimpleNamespace(state=state)),
+            _img=object(), _gl_ops=list(ops), _wake_until=wake,
+            _init_gl=lambda: drew.append(True) and False,   # stop right after the decision
+            timer=SimpleNamespace(stop=lambda: None), update=lambda: None)
+        MilkdropWindow._tick(win)
+        return bool(drew)
+
+    def test_frozen_while_paused_or_stopped(self):
+        self.assertFalse(self.tick_draws("pause"))
+        self.assertFalse(self.tick_draws("stop"))
+        self.assertTrue(self.tick_draws("play"))
+
+    def test_a_preset_change_while_paused_is_still_drawn(self):
+        import time
+        self.assertTrue(self.tick_draws("pause", ops=[lambda: None]))
+        self.assertTrue(self.tick_draws("pause", wake=time.monotonic() + 2))
